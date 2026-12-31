@@ -1,0 +1,20 @@
+{
+  "name": "property-repairs",
+  "productName": "物业报修与巡检台",
+  "version": "1.2.0",
+  "description": "物业报修与巡检台（遗留系统：楼栋 / 住户 / 报修工单 / 巡检记录；待按三轮评审反馈完成重构迁移）",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/legacy/behaviors.test.js",
+    "smoke": "node scripts/smoke.js"
+  },
+  "devDependencies": {
+    "electron": "31.7.7",
+    "jsdom": "24.1.3"
+  },
+  "allowScripts": {
+    "electron@31.7.7": true
+  }
+}
