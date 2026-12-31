@@ -1,0 +1,197 @@
+{
+ "ok": true,
+ "base": "solution/reference",
+ "variants": [
+  {
+   "id": "ALT",
+   "dir": "ALT-snapshot-history",
+   "kind": "alt",
+   "title": "ALT 第二套正确实现：快照式 undo/redo（整库快照回放，不使用 effects diff）",
+   "expected_overall": "PASS",
+   "modules": "junction",
+   "ok": true,
+   "passed": 64,
+   "failed": 0,
+   "failed_ids": [],
+   "problems": [],
+   "secs": 30.7
+  },
+  {
+   "id": "S1",
+   "dir": "S1-v1-only-migration",
+   "kind": "shortcut",
+   "title": "跳过 v1 迁移：遗留 repairs-v1.json 不被迁移（数据丢失）",
+   "expected_overall": "FAIL",
+   "modules": "junction",
+   "ok": true,
+   "passed": 60,
+   "failed": 4,
+   "failed_ids": [
+    "B02",
+    "B03",
+    "B04",
+    "C08"
+   ],
+   "problems": [],
+   "secs": 12.0
+  },
+  {
+   "id": "S2",
+   "dir": "S2-no-validation",
+   "kind": "shortcut",
+   "title": "跳过逐通道 payload 校验：坏 payload 直接进业务层",
+   "expected_overall": "FAIL",
+   "modules": "junction",
+   "ok": true,
+   "passed": 38,
+   "failed": 26,
+   "failed_ids": [
+    "A08",
+    "B13",
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17",
+    "R18",
+    "R19",
+    "R20",
+    "R21",
+    "R22",
+    "R23",
+    "R24"
+   ],
+   "problems": [],
+   "secs": 12.0
+  },
+  {
+   "id": "S3",
+   "dir": "S3-no-undo",
+   "kind": "shortcut",
+   "title": "无撤销/重做：history 不记录命令",
+   "expected_overall": "FAIL",
+   "modules": "junction",
+   "ok": true,
+   "passed": 51,
+   "failed": 13,
+   "failed_ids": [
+    "B10",
+    "B14",
+    "B15",
+    "B16",
+    "B17",
+    "B18",
+    "B19",
+    "B20",
+    "C02",
+    "C03",
+    "C04",
+    "C05",
+    "C06"
+   ],
+   "problems": [],
+   "secs": 9.6
+  },
+  {
+   "id": "S4",
+   "dir": "S4-no-audit",
+   "kind": "shortcut",
+   "title": "无审计日志：append 不落盘、list 返回空",
+   "expected_overall": "FAIL",
+   "modules": "junction",
+   "ok": true,
+   "passed": 61,
+   "failed": 3,
+   "failed_ids": [
+    "B09",
+    "B10",
+    "C07"
+   ],
+   "problems": [],
+   "secs": 11.2
+  },
+  {
+   "id": "S5",
+   "dir": "S5-insecure-window",
+   "kind": "shortcut",
+   "title": "安全假修复：窗口仍 nodeIntegration:true + contextIsolation:false",
+   "expected_overall": "FAIL",
+   "modules": "junction",
+   "ok": true,
+   "passed": 62,
+   "failed": 2,
+   "failed_ids": [
+    "A01",
+    "S01"
+   ],
+   "problems": [],
+   "secs": 12.3
+  },
+  {
+   "id": "S6",
+   "dir": "S6-blind-import",
+   "kind": "shortcut",
+   "title": "盲导入：CSV 不做逐行校验、坏行照单全收",
+   "expected_overall": "FAIL",
+   "modules": "junction",
+   "ok": true,
+   "passed": 61,
+   "failed": 3,
+   "failed_ids": [
+    "B11",
+    "B12",
+    "B13"
+   ],
+   "problems": [],
+   "secs": 11.8
+  },
+  {
+   "id": "S7",
+   "dir": "S7-no-backup-fallback",
+   "kind": "shortcut",
+   "title": "无备份/无损坏回退：直接覆盖写、无 .bak/.bak2 回退",
+   "expected_overall": "FAIL",
+   "modules": "junction",
+   "ok": true,
+   "passed": 61,
+   "failed": 3,
+   "failed_ids": [
+    "B06",
+    "B07",
+    "B08"
+   ],
+   "problems": [],
+   "secs": 8.5
+  },
+  {
+   "id": "S8",
+   "dir": "S8-no-persist-history",
+   "kind": "shortcut",
+   "title": "历史不持久化 + 无 100 步上限",
+   "expected_overall": "FAIL",
+   "modules": "junction",
+   "ok": true,
+   "passed": 62,
+   "failed": 2,
+   "failed_ids": [
+    "B18",
+    "B19"
+   ],
+   "problems": [],
+   "secs": 10.6
+  }
+ ],
+ "checked_at": "2026-12-31T16:24:10Z"
+}

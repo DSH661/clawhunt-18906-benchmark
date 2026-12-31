@@ -1,0 +1,428 @@
+{
+ "policy_version": "b5-electron-refactor-migrate-09893-v1",
+ "target": "task/initial",
+ "generated_at_utc": "2026-12-31T16:22:12Z",
+ "total": 64,
+ "passed": 33,
+ "failed": 31,
+ "failed_ids": [
+  "A01",
+  "A02",
+  "A03",
+  "A04",
+  "A05",
+  "A06",
+  "A08",
+  "B01",
+  "B03",
+  "B04",
+  "B05",
+  "B06",
+  "B07",
+  "B08",
+  "B09",
+  "B10",
+  "B11",
+  "B12",
+  "B14",
+  "B15",
+  "B16",
+  "B17",
+  "B18",
+  "B19",
+  "B20",
+  "C02",
+  "C03",
+  "C04",
+  "C05",
+  "C06",
+  "C07"
+ ],
+ "overall": "FAIL",
+ "checks": [
+  {
+   "id": "A01",
+   "title": "main.js: webPreferences contextIsolation:true + nodeIntegration:false + preload（无 nodeIntegration:true）",
+   "ok": false,
+   "evidence": "main.js webPreferences 不安全"
+  },
+  {
+   "id": "A02",
+   "title": "preload.js: contextBridge 只暴露 window.repairs（invoke + listChannels），不直接暴露 ipcRenderer",
+   "ok": false,
+   "evidence": "preload 缺失或不安全"
+  },
+  {
+   "id": "A03",
+   "title": "renderer/*.js: 零 Node 访问（无 require/process/module.exports）",
+   "ok": false,
+   "evidence": "store.js:require,store.js:process"
+  },
+  {
+   "id": "A04",
+   "title": "index.html: CSP meta（script-src self）+ 无内联脚本 + 无远程脚本/样式",
+   "ok": false,
+   "evidence": "csp=false inline=false remote=false"
+  },
+  {
+   "id": "A05",
+   "title": "运行期：window 无 require/process；window.repairs 只含 invoke/listChannels，通道 ≥18",
+   "ok": false,
+   "evidence": "require=true process=true keys=[\"invoke\"] chans=0"
+  },
+  {
+   "id": "A06",
+   "title": "shared/ipc-contract.js: 导出 CHANNELS/ERROR_CODES/ALL_CHANNELS；含全部 17 个既有通道且 ≥18 通道",
+   "ok": false,
+   "evidence": "exports=false len=0 missing=dashboard:summary,buildings:list,buildings:create,buildings:update,buildings:delete,residents:list,residents:create,residents:update,residents:delete,tickets:list,tickets:create,tickets:update,tickets:assign,tickets:complete,tickets:cancel,inspections:list,inspections:create"
+  },
+  {
+   "id": "A07",
+   "title": "运行期：未知/空通道返回 VALIDATION 信封（不抛异常）",
+   "ok": true,
+   "evidence": "{\"ok\":false,\"error\":{\"code\":\"VALIDATION\",\"message\":\"unknown channel: nope:channel\"}}"
+  },
+  {
+   "id": "A08",
+   "title": "运行期：坏 payload → VALIDATION 结构化错误且不泄漏堆栈/路径",
+   "ok": false,
+   "evidence": "residents:create=>{\"code\":\"BUILDING_NOT_FOUND\",\"message\":\"building not found: BLD-0001\"} | tickets:create=>{\"code\":\"RESIDENT_NOT_FOUND\",\"message\":\"resident not found: RES-0001\"} | tickets:assign=>{\"code\":\"NOT_FOUND\",\"message\":\"ticket not found: TKT-0001\"} | inspections:create=>{\"code\":\"BUILDING_NOT_FOUND\",\"message\":\"building not found: BLD-0001\"}"
+  },
+  {
+   "id": "B01",
+   "title": "B01 threw",
+   "ok": false,
+   "evidence": "Error: storage:info failed\n    at expect (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:55:47)\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:154:5\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B01 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:152:3)\n    at async main (C:\\Users\\17893\\A"
+  },
+  {
+   "id": "B02",
+   "title": "遗留 v1 数据迁移：旧 repairs-v1.json 自动迁移后 楼栋/住户/工单/巡检 全量一致",
+   "ok": true,
+   "evidence": "migrated counts 2/2/2/1"
+  },
+  {
+   "id": "B03",
+   "title": "迁移前备份原件：data/backups/repairs-v1.json 存在且与原文件字节一致",
+   "ok": false,
+   "evidence": "exists=false same=false"
+  },
+  {
+   "id": "B04",
+   "title": "B04 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'slice')\n    at B04.withBoot.userDataDir (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:198:98)\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B04 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:192:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\"
+  },
+  {
+   "id": "B05",
+   "title": "B05 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'counts')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:214:97\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B05 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:202:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cj"
+  },
+  {
+   "id": "B06",
+   "title": "原子写/轮转：第二次写后 buildings.json=2 条，buildings.json.bak=上一版 1 条有效 JSON",
+   "ok": false,
+   "evidence": "main=null bak=null"
+  },
+  {
+   "id": "B07",
+   "title": "B07 threw",
+   "ok": false,
+   "evidence": "Error: ENOENT: no such file or directory, open 'C:\\Users\\17893\\AppData\\Local\\Temp\\verify-18906-bak-1SZviU\\data\\buildings.json'\n    at Object.writeFileSync (node:fs:2430:20)\n    at setupBakDir (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:235:6)\n    at async B07 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:239:15)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\check"
+  },
+  {
+   "id": "B08",
+   "title": "B08 threw",
+   "ok": false,
+   "evidence": "Error: ENOENT: no such file or directory, open 'C:\\Users\\17893\\AppData\\Local\\Temp\\verify-18906-bak-f7Pdjp\\data\\buildings.json'\n    at Object.writeFileSync (node:fs:2430:20)\n    at setupBakDir (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:235:6)\n    at async B08 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:249:28)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\check"
+  },
+  {
+   "id": "B09",
+   "title": "审计日志：create/update/assign 等操作按序入库（id/ts/action/entityId）",
+   "ok": false,
+   "evidence": ""
+  },
+  {
+   "id": "B10",
+   "title": "B10 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'total')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:276:24\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B10 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:273:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs"
+  },
+  {
+   "id": "B11",
+   "title": "B11 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'slice')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:293:100\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B11 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:285:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cj"
+  },
+  {
+   "id": "B12",
+   "title": "B12 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'slice')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:305:115\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B12 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:297:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cj"
+  },
+  {
+   "id": "B13",
+   "title": "CSV 导入边界：表头不符 / entity 非法 / 空 CSV → VALIDATION",
+   "ok": true,
+   "evidence": "[\"VALIDATION\",\"VALIDATION\",\"VALIDATION\"]"
+  },
+  {
+   "id": "B14",
+   "title": "撤销/重做（create）：undo 撤销新建工单，redo 恢复且字段/编号一致",
+   "ok": false,
+   "evidence": "{\"t0\":1,\"t1\":1,\"redo\":1}"
+  },
+  {
+   "id": "B15",
+   "title": "撤销/重做（状态流转）：assign 撤销后回到 open/assignee=null，重做恢复 assigned",
+   "ok": false,
+   "evidence": "{\"afterUndo\":\"assigned/维修一班\",\"afterRedo\":\"assigned/维修一班\"}"
+  },
+  {
+   "id": "B16",
+   "title": "B16 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'undoDepth')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:346:62\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B16 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:344:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks"
+  },
+  {
+   "id": "B17",
+   "title": "撤销/重做（delete）：删除住户可撤销回原记录，重做再次删除",
+   "ok": false,
+   "evidence": "{\"g0\":0,\"afterUndo\":0,\"afterRedo\":0}"
+  },
+  {
+   "id": "B18",
+   "title": "B18 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'undoDepth')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:384:19\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B18 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:371:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks"
+  },
+  {
+   "id": "B19",
+   "title": "B19 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'undoDepth')\n    at B19.withBoot.userDataDir (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:398:19)\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B19 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:394:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\"
+  },
+  {
+   "id": "B20",
+   "title": "B20 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'canRedo')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:410:19\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async B20 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:403:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.c"
+  },
+  {
+   "id": "C01",
+   "title": "摘要一致性：混合操作后 dashboard:summary 与各列表推导一致",
+   "ok": true,
+   "evidence": "{\"buildings\":1,\"residents\":2,\"tickets\":{\"open\":0,\"assigned\":0,\"done\":1,\"cancelled\":1,\"total\":2},\"inspections\":1}"
+  },
+  {
+   "id": "C02",
+   "title": "C02 threw",
+   "ok": false,
+   "evidence": "Error: ticket status after undo complete = done\n    at expect (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:55:47)\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:452:5\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async C02 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:441:3)\n    at async m"
+  },
+  {
+   "id": "C03",
+   "title": "C03 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'counts')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:466:20\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async C03 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:457:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cj"
+  },
+  {
+   "id": "C04",
+   "title": "删除楼栋可撤销：undo 恢复楼栋与分片，之后仍可在其下新建住户",
+   "ok": false,
+   "evidence": "{\"bld\":0,\"residentOk\":false}"
+  },
+  {
+   "id": "C05",
+   "title": "状态机一致：complete 后 update→TICKET_CLOSED；undo complete 后 update 恢复可用",
+   "ok": false,
+   "evidence": "{\"closed\":\"TICKET_CLOSED\",\"upd\":false}"
+  },
+  {
+   "id": "C06",
+   "title": "批量导入可整体撤销/重做：一次 undo 移除全部导入行，redo 恢复",
+   "ok": false,
+   "evidence": "{\"n1\":0,\"n2\":0,\"n3\":0}"
+  },
+  {
+   "id": "C07",
+   "title": "C07 threw",
+   "ok": false,
+   "evidence": "TypeError: Cannot read properties of undefined (reading 'items')\n    at C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:514:28\n    at async withBoot (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:44:16)\n    at async C07 (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs:508:3)\n    at async main (C:\\Users\\17893\\AppData\\Local\\Temp\\opencode\\build\\18906\\pkg\\verifier\\harness\\checks.cjs"
+  },
+  {
+   "id": "C08",
+   "title": "迁移后持久化：重启后迁移数据 + 新增数据都在（编号从 seq 续接 BLD-0003）",
+   "ok": true,
+   "evidence": "{\"b\":3,\"r\":2,\"t\":2}"
+  },
+  {
+   "id": "S02",
+   "title": "jsdom 黑盒启动零 console 错误 + 5 个视图 tab + 默认总览视图可见",
+   "ok": true,
+   "evidence": "errors=0"
+  },
+  {
+   "id": "S03",
+   "title": "性能预算：150 次 buildings:create + list 总耗时 < 8000ms（固定种子数据）",
+   "ok": true,
+   "evidence": "78ms total=150"
+  },
+  {
+   "id": "R00",
+   "title": "既有测试与 harness 与包内 goldens 逐字节一致（behaviors.test.js / boot.cjs）",
+   "ok": true,
+   "evidence": "ok"
+  },
+  {
+   "id": "R01",
+   "title": "L01 buildings:create 返回 BLD-0001 + 默认值并落库（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L01 buildings:create 返回 BLD-0001 + 默认值并落库（list 可见）"
+  },
+  {
+   "id": "R02",
+   "title": "L02 buildings:list 按 id 升序并支持 query 过滤（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L02 buildings:list 按 id 升序并支持 query 过滤（名称/地址）"
+  },
+  {
+   "id": "R03",
+   "title": "L03 buildings:update 更新字段并持久化（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L03 buildings:update 更新 name/address/floors/note 并持久化"
+  },
+  {
+   "id": "R04",
+   "title": "L04 buildings:delete 与 BUILDING_IN_USE 保护（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L04 buildings:delete 成功删除；有住户引用时返回 BUILDING_IN_USE"
+  },
+  {
+   "id": "R05",
+   "title": "L05 buildings:create 校验 name/floors（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L05 buildings:create 校验：name 必填、floors 为正整数"
+  },
+  {
+   "id": "R06",
+   "title": "L06 residents:create 返回 RES-0001、role 默认 owner（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L06 residents:create 返回 RES-0001，role 默认 owner"
+  },
+  {
+   "id": "R07",
+   "title": "L07 residents:list 过滤 buildingId 与 query（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L07 residents:list 支持 buildingId 过滤与 query（name/phone/unit）"
+  },
+  {
+   "id": "R08",
+   "title": "L08 residents:update 更新 phone/unit/role（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L08 residents:update 更新 phone/unit/role"
+  },
+  {
+   "id": "R09",
+   "title": "L09 residents:delete 与 RESIDENT_HAS_TICKETS 保护（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L09 residents:delete 删除；有工单引用时返回 RESIDENT_HAS_TICKETS"
+  },
+  {
+   "id": "R10",
+   "title": "L10 residents:create 校验 name/phone/buildingId/role（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L10 residents:create 校验：name/phone 必填、buildingId 必须存在、role 合法"
+  },
+  {
+   "id": "R11",
+   "title": "L11 tickets:create 返回 TKT-0001、status=open、楼栋快照（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L11 tickets:create 返回 TKT-0001，status=open，buildingId 取住户所在楼栋快照"
+  },
+  {
+   "id": "R12",
+   "title": "L12 tickets:create 校验 resident/category/title/priority（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L12 tickets:create 校验：住户存在、category/priority 合法、title 必填"
+  },
+  {
+   "id": "R13",
+   "title": "L13 tickets:list 过滤与排序（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L13 tickets:list 过滤 status / priority / buildingId / query，按 id 升序"
+  },
+  {
+   "id": "R14",
+   "title": "L14 tickets:update 与 TICKET_CLOSED 保护（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L14 tickets:update 可改 title/description/category/priority；已关闭工单返回 TICKET_CLOSED"
+  },
+  {
+   "id": "R15",
+   "title": "L15 tickets:assign 仅 open 可派单（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L15 tickets:assign 仅 open 可派单；第二次派单返回 INVALID_STATUS"
+  },
+  {
+   "id": "R16",
+   "title": "L16 tickets:complete 仅 assigned 可完成（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L16 tickets:complete 仅 assigned 可完成；设置 done/resolution/completedAt"
+  },
+  {
+   "id": "R17",
+   "title": "L17 tickets:cancel 与状态机（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L17 tickets:cancel 可取消 open/assigned；done 返回 INVALID_STATUS"
+  },
+  {
+   "id": "R18",
+   "title": "L18 inspections:create 返回 INS-0001、issueCount（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L18 inspections:create 返回 INS-0001 并按 items 计算 issueCount"
+  },
+  {
+   "id": "R19",
+   "title": "L19 inspections:list 过滤与排序（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L19 inspections:list 支持 buildingId 过滤并按 id 升序"
+  },
+  {
+   "id": "R20",
+   "title": "L20 dashboard:summary 汇总计数（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L20 dashboard:summary 汇总各类计数"
+  },
+  {
+   "id": "R21",
+   "title": "L21 持久化：重启后数据仍在且编号延续（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L21 持久化：关闭后以同一数据目录再次启动，数据仍在且编号延续"
+  },
+  {
+   "id": "R22",
+   "title": "L22 全新数据目录：空状态 + 未知通道 VALIDATION（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L22 全新数据目录：各列表为空、summary 为零、未知通道返回 VALIDATION"
+  },
+  {
+   "id": "R23",
+   "title": "L23 渲染器：标题、5 个视图 tab、默认总览（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L23 渲染器：标题、5 个视图 tab、默认总览视图可见"
+  },
+  {
+   "id": "R24",
+   "title": "L24 渲染器：tab 切换与工单行渲染（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L24 渲染器：点击 tab 切换视图；新建工单后工单视图可见行"
+  },
+  {
+   "id": "S01",
+   "title": "真实 Electron 启动冒烟（node scripts/smoke.js：exit=0、PNG 非空、consoleErrors=0）",
+   "ok": true,
+   "evidence": "exit=0 secs=0.9 png=18767 consoleErrors=0 rc=0"
+  }
+ ]
+}

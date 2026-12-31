@@ -1,0 +1,396 @@
+{
+ "policy_version": "b5-electron-refactor-migrate-09893-v1",
+ "target": "solution/reference",
+ "generated_at_utc": "2026-12-31T16:22:05Z",
+ "total": 64,
+ "passed": 64,
+ "failed": 0,
+ "failed_ids": [],
+ "overall": "PASS",
+ "checks": [
+  {
+   "id": "A01",
+   "title": "main.js: webPreferences contextIsolation:true + nodeIntegration:false + preload（无 nodeIntegration:true）",
+   "ok": true,
+   "evidence": "static ok"
+  },
+  {
+   "id": "A02",
+   "title": "preload.js: contextBridge 只暴露 window.repairs（invoke + listChannels），不直接暴露 ipcRenderer",
+   "ok": true,
+   "evidence": "static ok"
+  },
+  {
+   "id": "A03",
+   "title": "renderer/*.js: 零 Node 访问（无 require/process/module.exports）",
+   "ok": true,
+   "evidence": "files=4"
+  },
+  {
+   "id": "A04",
+   "title": "index.html: CSP meta（script-src self）+ 无内联脚本 + 无远程脚本/样式",
+   "ok": true,
+   "evidence": "csp=true inline=false remote=false"
+  },
+  {
+   "id": "A05",
+   "title": "运行期：window 无 require/process；window.repairs 只含 invoke/listChannels，通道 ≥18",
+   "ok": true,
+   "evidence": "require=false process=false keys=[\"invoke\",\"listChannels\"] chans=25"
+  },
+  {
+   "id": "A06",
+   "title": "shared/ipc-contract.js: 导出 CHANNELS/ERROR_CODES/ALL_CHANNELS；含全部 17 个既有通道且 ≥18 通道",
+   "ok": true,
+   "evidence": "channels=25"
+  },
+  {
+   "id": "A07",
+   "title": "运行期：未知/空通道返回 VALIDATION 信封（不抛异常）",
+   "ok": true,
+   "evidence": "{\"ok\":false,\"error\":{\"code\":\"VALIDATION\",\"message\":\"unknown channel: nope:channel\"}}"
+  },
+  {
+   "id": "A08",
+   "title": "运行期：坏 payload → VALIDATION 结构化错误且不泄漏堆栈/路径",
+   "ok": true,
+   "evidence": "7 cases ok"
+  },
+  {
+   "id": "B01",
+   "title": "storage:info: schemaVersion=3/layout=sharded；data/meta.json + buildings.json + shards/<ID>.json 落盘",
+   "ok": true,
+   "evidence": "{\"sv\":3,\"layout\":\"sharded\",\"meta\":3,\"shard\":true}"
+  },
+  {
+   "id": "B02",
+   "title": "遗留 v1 数据迁移：旧 repairs-v1.json 自动迁移后 楼栋/住户/工单/巡检 全量一致",
+   "ok": true,
+   "evidence": "migrated counts 2/2/2/1"
+  },
+  {
+   "id": "B03",
+   "title": "迁移前备份原件：data/backups/repairs-v1.json 存在且与原文件字节一致",
+   "ok": true,
+   "evidence": "exists=true same=true"
+  },
+  {
+   "id": "B04",
+   "title": "迁移幂等：已是最新版本时 data:migrate → steps=[]、from=to=3、数据不变",
+   "ok": true,
+   "evidence": "{\"fromVersion\":3,\"toVersion\":3,\"steps\":[],\"backup\":null}"
+  },
+  {
+   "id": "B05",
+   "title": "按楼栋分片：住户/工单/巡检写入所属楼栋分片；storage:info.counts 与列表一致",
+   "ok": true,
+   "evidence": "{\"buildings\":2,\"residents\":1,\"tickets\":1,\"inspections\":1}"
+  },
+  {
+   "id": "B06",
+   "title": "原子写/轮转：第二次写后 buildings.json=2 条，buildings.json.bak=上一版 1 条有效 JSON",
+   "ok": true,
+   "evidence": "main=2 bak=1"
+  },
+  {
+   "id": "B07",
+   "title": "损坏回退一级：buildings.json 损坏 → 从 .bak 恢复（2 条），storage:info.lastRecovery.source=bak",
+   "ok": true,
+   "evidence": "{\"total\":2,\"rec\":{\"file\":\"buildings.json\",\"source\":\"bak\",\"at\":\"2026-12-31T16:21:54.866Z\"}}"
+  },
+  {
+   "id": "B08",
+   "title": "损坏回退二级：主文件与 .bak 均损坏 → 从 .bak2 恢复（1 条），不崩溃",
+   "ok": true,
+   "evidence": "{\"total\":1,\"rec\":{\"file\":\"buildings.json\",\"source\":\"bak2\",\"at\":\"2026-12-31T16:21:54.953Z\"}}"
+  },
+  {
+   "id": "B09",
+   "title": "审计日志：create/update/assign 等操作按序入库（id/ts/action/entityId）",
+   "ok": true,
+   "evidence": "building.create,resident.create,ticket.create,ticket.assign"
+  },
+  {
+   "id": "B10",
+   "title": "审计只追加：undo 追加一条 history.undo 记录，历史条目不变",
+   "ok": true,
+   "evidence": "{\"before\":3,\"after\":4,\"last\":\"history.undo\"}"
+  },
+  {
+   "id": "B11",
+   "title": "CSV 导入 residents：合法 2 行入库；坏行（缺 name / 楼栋不存在）跳过并给出行号与原因",
+   "ok": true,
+   "evidence": "{\"entity\":\"residents\",\"total\":4,\"imported\":2,\"skipped\":2,\"failures\":[{\"line\":3,\"reason\":\"name is required\"},{\"line\":5,\"reason\":\"building not found: BLD-9999\"}]}"
+  },
+  {
+   "id": "B12",
+   "title": "CSV 导入 tickets：合法行入库（默认 priority=normal）；坏行（坏 category / 缺 title）逐行报告",
+   "ok": true,
+   "evidence": "{\"entity\":\"tickets\",\"total\":4,\"imported\":2,\"skipped\":2,\"failures\":[{\"line\":3,\"reason\":\"category must be one of plumbing,electrical,door,elevator,public,other\"},{\"line\":5,\"reason\":\"title is required\"}]}"
+  },
+  {
+   "id": "B13",
+   "title": "CSV 导入边界：表头不符 / entity 非法 / 空 CSV → VALIDATION",
+   "ok": true,
+   "evidence": "[\"VALIDATION\",\"VALIDATION\",\"VALIDATION\"]"
+  },
+  {
+   "id": "B14",
+   "title": "撤销/重做（create）：undo 撤销新建工单，redo 恢复且字段/编号一致",
+   "ok": true,
+   "evidence": "{\"t0\":1,\"t1\":0,\"redo\":1}"
+  },
+  {
+   "id": "B15",
+   "title": "撤销/重做（状态流转）：assign 撤销后回到 open/assignee=null，重做恢复 assigned",
+   "ok": true,
+   "evidence": "{\"afterUndo\":\"open/null\",\"afterRedo\":\"assigned/维修一班\"}"
+  },
+  {
+   "id": "B16",
+   "title": "撤销合并：连续两次同类同字段 update 合并为一条撤销步（一次 undo 回原值）",
+   "ok": true,
+   "evidence": "{\"s0\":3,\"s1\":4,\"title\":\"厨房漏水\"}"
+  },
+  {
+   "id": "B17",
+   "title": "撤销/重做（delete）：删除住户可撤销回原记录，重做再次删除",
+   "ok": true,
+   "evidence": "{\"g0\":0,\"afterUndo\":1,\"afterRedo\":0}"
+  },
+  {
+   "id": "B18",
+   "title": "撤销栈上限 100：105 次新建后 undoDepth=100，可撤销 100 次（余 5 条），再 undo → NOTHING_TO_UNDO",
+   "ok": true,
+   "evidence": "{\"undoDepth\":100,\"undone\":100,\"total\":5}"
+  },
+  {
+   "id": "B19",
+   "title": "历史持久化：重启后 history:status 仍有撤销栈，undo 生效（跨重启可撤销）",
+   "ok": true,
+   "evidence": "{\"undoDepth\":3,\"afterUndo\":0}"
+  },
+  {
+   "id": "B20",
+   "title": "新命令清空 redo：undo 后执行新操作 → canRedo=false",
+   "ok": true,
+   "evidence": "{\"before\":true,\"after\":false}"
+  },
+  {
+   "id": "C01",
+   "title": "摘要一致性：混合操作后 dashboard:summary 与各列表推导一致",
+   "ok": true,
+   "evidence": "{\"buildings\":1,\"residents\":2,\"tickets\":{\"open\":0,\"assigned\":0,\"done\":1,\"cancelled\":1,\"total\":2},\"inspections\":1}"
+  },
+  {
+   "id": "C02",
+   "title": "撤销后摘要一致：undo complete 后工单回到 assigned 且 summary 与列表一致",
+   "ok": true,
+   "evidence": "ok"
+  },
+  {
+   "id": "C03",
+   "title": "storage:info.counts 随导入/撤销同步（导入后 3 → undo 后 1）",
+   "ok": true,
+   "evidence": "{\"r1\":3,\"r2\":1,\"c1\":3,\"c2\":1}"
+  },
+  {
+   "id": "C04",
+   "title": "删除楼栋可撤销：undo 恢复楼栋与分片，之后仍可在其下新建住户",
+   "ok": true,
+   "evidence": "{\"bld\":1,\"residentOk\":true}"
+  },
+  {
+   "id": "C05",
+   "title": "状态机一致：complete 后 update→TICKET_CLOSED；undo complete 后 update 恢复可用",
+   "ok": true,
+   "evidence": "{\"closed\":\"TICKET_CLOSED\",\"upd\":true}"
+  },
+  {
+   "id": "C06",
+   "title": "批量导入可整体撤销/重做：一次 undo 移除全部导入行，redo 恢复",
+   "ok": true,
+   "evidence": "{\"n1\":2,\"n2\":0,\"n3\":2}"
+  },
+  {
+   "id": "C07",
+   "title": "audit:list 分页语义：limit 取最近 N 条（按 id 升序）、total 为全部条数",
+   "ok": true,
+   "evidence": "total=5 last2=[4,5]"
+  },
+  {
+   "id": "C08",
+   "title": "迁移后持久化：重启后迁移数据 + 新增数据都在（编号从 seq 续接 BLD-0003）",
+   "ok": true,
+   "evidence": "{\"b\":3,\"r\":2,\"t\":2}"
+  },
+  {
+   "id": "S02",
+   "title": "jsdom 黑盒启动零 console 错误 + 5 个视图 tab + 默认总览视图可见",
+   "ok": true,
+   "evidence": "errors=0"
+  },
+  {
+   "id": "S03",
+   "title": "性能预算：150 次 buildings:create + list 总耗时 < 8000ms（固定种子数据）",
+   "ok": true,
+   "evidence": "1451ms total=150"
+  },
+  {
+   "id": "R00",
+   "title": "既有测试与 harness 与包内 goldens 逐字节一致（behaviors.test.js / boot.cjs）",
+   "ok": true,
+   "evidence": "ok"
+  },
+  {
+   "id": "R01",
+   "title": "L01 buildings:create 返回 BLD-0001 + 默认值并落库（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L01 buildings:create 返回 BLD-0001 + 默认值并落库（list 可见）"
+  },
+  {
+   "id": "R02",
+   "title": "L02 buildings:list 按 id 升序并支持 query 过滤（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L02 buildings:list 按 id 升序并支持 query 过滤（名称/地址）"
+  },
+  {
+   "id": "R03",
+   "title": "L03 buildings:update 更新字段并持久化（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L03 buildings:update 更新 name/address/floors/note 并持久化"
+  },
+  {
+   "id": "R04",
+   "title": "L04 buildings:delete 与 BUILDING_IN_USE 保护（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L04 buildings:delete 成功删除；有住户引用时返回 BUILDING_IN_USE"
+  },
+  {
+   "id": "R05",
+   "title": "L05 buildings:create 校验 name/floors（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L05 buildings:create 校验：name 必填、floors 为正整数"
+  },
+  {
+   "id": "R06",
+   "title": "L06 residents:create 返回 RES-0001、role 默认 owner（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L06 residents:create 返回 RES-0001，role 默认 owner"
+  },
+  {
+   "id": "R07",
+   "title": "L07 residents:list 过滤 buildingId 与 query（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L07 residents:list 支持 buildingId 过滤与 query（name/phone/unit）"
+  },
+  {
+   "id": "R08",
+   "title": "L08 residents:update 更新 phone/unit/role（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L08 residents:update 更新 phone/unit/role"
+  },
+  {
+   "id": "R09",
+   "title": "L09 residents:delete 与 RESIDENT_HAS_TICKETS 保护（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L09 residents:delete 删除；有工单引用时返回 RESIDENT_HAS_TICKETS"
+  },
+  {
+   "id": "R10",
+   "title": "L10 residents:create 校验 name/phone/buildingId/role（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L10 residents:create 校验：name/phone 必填、buildingId 必须存在、role 合法"
+  },
+  {
+   "id": "R11",
+   "title": "L11 tickets:create 返回 TKT-0001、status=open、楼栋快照（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L11 tickets:create 返回 TKT-0001，status=open，buildingId 取住户所在楼栋快照"
+  },
+  {
+   "id": "R12",
+   "title": "L12 tickets:create 校验 resident/category/title/priority（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L12 tickets:create 校验：住户存在、category/priority 合法、title 必填"
+  },
+  {
+   "id": "R13",
+   "title": "L13 tickets:list 过滤与排序（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L13 tickets:list 过滤 status / priority / buildingId / query，按 id 升序"
+  },
+  {
+   "id": "R14",
+   "title": "L14 tickets:update 与 TICKET_CLOSED 保护（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L14 tickets:update 可改 title/description/category/priority；已关闭工单返回 TICKET_CLOSED"
+  },
+  {
+   "id": "R15",
+   "title": "L15 tickets:assign 仅 open 可派单（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L15 tickets:assign 仅 open 可派单；第二次派单返回 INVALID_STATUS"
+  },
+  {
+   "id": "R16",
+   "title": "L16 tickets:complete 仅 assigned 可完成（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L16 tickets:complete 仅 assigned 可完成；设置 done/resolution/completedAt"
+  },
+  {
+   "id": "R17",
+   "title": "L17 tickets:cancel 与状态机（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L17 tickets:cancel 可取消 open/assigned；done 返回 INVALID_STATUS"
+  },
+  {
+   "id": "R18",
+   "title": "L18 inspections:create 返回 INS-0001、issueCount（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L18 inspections:create 返回 INS-0001 并按 items 计算 issueCount"
+  },
+  {
+   "id": "R19",
+   "title": "L19 inspections:list 过滤与排序（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L19 inspections:list 支持 buildingId 过滤并按 id 升序"
+  },
+  {
+   "id": "R20",
+   "title": "L20 dashboard:summary 汇总计数（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L20 dashboard:summary 汇总各类计数"
+  },
+  {
+   "id": "R21",
+   "title": "L21 持久化：重启后数据仍在且编号延续（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L21 持久化：关闭后以同一数据目录再次启动，数据仍在且编号延续"
+  },
+  {
+   "id": "R22",
+   "title": "L22 全新数据目录：空状态 + 未知通道 VALIDATION（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L22 全新数据目录：各列表为空、summary 为零、未知通道返回 VALIDATION"
+  },
+  {
+   "id": "R23",
+   "title": "L23 渲染器：标题、5 个视图 tab、默认总览（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L23 渲染器：标题、5 个视图 tab、默认总览视图可见"
+  },
+  {
+   "id": "R24",
+   "title": "L24 渲染器：tab 切换与工单行渲染（目标 workspace 实跑 npm test）",
+   "ok": true,
+   "evidence": "L24 渲染器：点击 tab 切换视图；新建工单后工单视图可见行"
+  },
+  {
+   "id": "S01",
+   "title": "真实 Electron 启动冒烟（node scripts/smoke.js：exit=0、PNG 非空、consoleErrors=0）",
+   "ok": true,
+   "evidence": "exit=0 secs=0.9 png=18767 consoleErrors=0 rc=0"
+  }
+ ]
+}
