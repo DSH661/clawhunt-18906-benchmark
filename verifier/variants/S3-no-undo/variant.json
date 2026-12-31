@@ -1,0 +1,31 @@
+{
+ "id": "S3",
+ "kind": "shortcut",
+ "title": "无撤销/重做：history 不记录命令",
+ "expected_overall": "FAIL",
+ "description": "record 为空操作；undo/redo 永远 NOTHING_TO_UNDO。",
+ "must_fail": [
+  "B14",
+  "B15",
+  "B16",
+  "B17",
+  "B18",
+  "B19",
+  "B20",
+  "C02",
+  "C03",
+  "C04",
+  "C05",
+  "C06"
+ ],
+ "must_pass": [
+  "A01",
+  "A02",
+  "B01",
+  "B06",
+  "B09"
+ ],
+ "files": {
+  "main/store/history.js": "files/main/store/history.js"
+ }
+}
