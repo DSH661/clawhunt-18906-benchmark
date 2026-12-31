@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>物业报修与巡检台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="app-title">物业报修与巡检台</h1>
+    <nav id="tabs" aria-label="视图切换">
+      <button type="button" class="tab active" data-view="dashboard">总览</button>
+      <button type="button" class="tab" data-view="buildings">楼栋</button>
+      <button type="button" class="tab" data-view="residents">住户</button>
+      <button type="button" class="tab" data-view="tickets">报修工单</button>
+      <button type="button" class="tab" data-view="inspections">巡检记录</button>
+    </nav>
+  </header>
+  <main id="view-root"></main>
+  <script src="store.js"></script>
+  <script src="views.js"></script>
+  <script src="render.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
