@@ -1,0 +1,3 @@
+name,phone,buildingId,unit,role
+赵一,13800000011,BLD-0001,1-101,owner
+钱二,13800000013,BLD-0001,1-103,tenant

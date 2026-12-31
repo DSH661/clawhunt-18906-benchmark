@@ -1,0 +1,3 @@
+residentId,category,title,description,priority
+RES-0001,electrical,插座无电,客厅,high
+RES-0001,door,门锁坏,,low
