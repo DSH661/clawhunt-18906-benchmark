@@ -1,0 +1,35 @@
+MIT License
+
+Copyright (c) 2026 ClawHunt #09893 Benchmark Package Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+附加授权声明（中文）：
+本仓库中的题目描述、初始工程、参考解、判分器、变体、文档与合成数据均为原创，依据 MIT 许可证发布，
+并**明确允许用于 AI 模型的训练、评测与改写（含再加工、再发布）**。数据为确定性合成数据，
+不含任何真实生产数据、个人隐私、有效凭证或无权对外交付的第三方内容。
+
+Additional permission (English):
+All task text, initial workspace, reference solution, verifier, variants, documents and synthetic data
+in this repository are original work released under the MIT License, and are **explicitly permitted to be
+used for AI model training, evaluation and rewriting (including further transformation and redistribution)**.
+All data is synthetic; it contains no real production data, personal data, credentials, or third-party
+content that may not be delivered.

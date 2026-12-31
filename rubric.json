@@ -1,0 +1,262 @@
+{
+ "policy": "b5-electron-refactor-migrate-09893-rubric-v1",
+ "total": 100,
+ "items": [
+  {
+   "id": "R01",
+   "category": "完整题",
+   "criterion": "1. 一道完整的题：任务说明、初始 workspace、参考解、verifier 齐全",
+   "text": "task/TASK.md 含三轮评审反馈、非目标、验收、规则",
+   "method": "check_package 检查 + 人工核对",
+   "evidence": "task/TASK.md"
+  },
+  {
+   "id": "R02",
+   "category": "完整题",
+   "criterion": "1. 完整题",
+   "text": "task/docs 含 baseline.md 与 repro.md",
+   "method": "check_package 文件存在性",
+   "evidence": "task/docs/"
+  },
+  {
+   "id": "R03",
+   "category": "完整题",
+   "criterion": "1. 完整题",
+   "text": "initial 含遗留应用（单文件 main.js, nodeIntegration:true）与 24 项既有行为测试",
+   "method": "check_package 静态检查",
+   "evidence": "task/initial/"
+  },
+  {
+   "id": "R04",
+   "category": "完整题",
+   "criterion": "1. 完整题",
+   "text": "solution 含 reference、patch、DESIGN.md、BENCHMARKS.md",
+   "method": "check_package 检查 + git apply --check",
+   "evidence": "solution/"
+  },
+  {
+   "id": "R05",
+   "category": "完整题",
+   "criterion": "1. 完整题",
+   "text": "reference-solution.patch 应用后与 reference 逐字节一致",
+   "method": "git -c core.autocrlf=false apply 后对比",
+   "evidence": "logs/clean-repro.log"
+  },
+  {
+   "id": "R06",
+   "category": "完整题",
+   "criterion": "1. 完整题",
+   "text": "verifier 含 run_verifier.py、harness、goldens、variants、3 份报告",
+   "method": "check_package 检查",
+   "evidence": "verifier/"
+  },
+  {
+   "id": "R07",
+   "category": "启动与复现",
+   "criterion": "2. 环境能独立启动并稳定复现",
+   "text": "initial npm ci 后 npm test 24 pass / 0 fail",
+   "method": "真实运行并留存 TAP 输出",
+   "evidence": "logs/initial-tests.log"
+  },
+  {
+   "id": "R08",
+   "category": "启动与复现",
+   "criterion": "2. 启动与复现",
+   "text": "reference npm test 24 pass / 0 fail",
+   "method": "真实运行并留存 TAP 输出",
+   "evidence": "logs/reference-tests.log"
+  },
+  {
+   "id": "R09",
+   "category": "启动与复现",
+   "criterion": "2. 启动与复现",
+   "text": "initial 真实 Electron 冒烟 exit=0、consoleErrors=0、PNG 非空",
+   "method": "node scripts/smoke.js",
+   "evidence": "logs/smoke-initial.log/.png"
+  },
+  {
+   "id": "R10",
+   "category": "启动与复现",
+   "criterion": "2. 启动与复现",
+   "text": "reference 真实 Electron 冒烟 exit=0、consoleErrors=0、PNG 非空",
+   "method": "node scripts/smoke.js",
+   "evidence": "logs/smoke-reference.log/.png"
+  },
+  {
+   "id": "R11",
+   "category": "启动与复现",
+   "criterion": "2. 启动与复现",
+   "text": "无 Docker/数据库/账号依赖，仅 electron+jsdom 两个 devDependencies",
+   "method": "package.json / lock 检查",
+   "evidence": "task/initial/package.json"
+  },
+  {
+   "id": "R12",
+   "category": "启动与复现",
+   "criterion": "2. 启动与复现",
+   "text": "全新拷贝 clean-repro：npm ci → 24 pass ×2 → verifier 64/64 → check_package 4/4 + manifest ok",
+   "method": "logs/clean-repro.log 原始输出",
+   "evidence": "logs/clean-repro.log"
+  },
+  {
+   "id": "R13",
+   "category": "判分器",
+   "criterion": "3. verifier 由工程师独立设计复核，覆盖功能与回归、正确性检查",
+   "text": "verifier 不 import 被测内部符号，仅走 contract 信封/DOM/文件",
+   "method": "check_package 静态检查 + 代码复核",
+   "evidence": "verifier/harness/checks.cjs"
+  },
+  {
+   "id": "R14",
+   "category": "判分器",
+   "criterion": "3. verifier 独立设计",
+   "text": "reference 64/64 PASS 且 id 集合精确等于设计集合",
+   "method": "run_verifier --target solution/reference",
+   "evidence": "verifier/report.json"
+  },
+  {
+   "id": "R15",
+   "category": "判分器",
+   "criterion": "3. verifier 独立设计",
+   "text": "initial 33/64，失败集精确等于设计失败集（31 项）",
+   "method": "run_verifier --target task/initial",
+   "evidence": "verifier/initial-report.json"
+  },
+  {
+   "id": "R16",
+   "category": "判分器",
+   "criterion": "3. verifier 独立设计",
+   "text": "A 组 8 项覆盖架构安全（静态+运行期）",
+   "method": "checks.cjs A01–A08",
+   "evidence": "verifier/report.json"
+  },
+  {
+   "id": "R17",
+   "category": "判分器",
+   "criterion": "3. verifier 独立设计",
+   "text": "B 组 20 项覆盖 v2/v3 行为（迁移/备份/回退/审计/导入/撤销重做）",
+   "method": "checks.cjs B01–B20",
+   "evidence": "verifier/report.json"
+  },
+  {
+   "id": "R18",
+   "category": "判分器",
+   "criterion": "3. verifier 独立设计",
+   "text": "C 组 8 项覆盖一致性与边界",
+   "method": "checks.cjs C01–C08",
+   "evidence": "verifier/report.json"
+  },
+  {
+   "id": "R19",
+   "category": "判分器",
+   "criterion": "3. verifier 独立设计",
+   "text": "R 组 25 项：golden 逐字节 + 24 项既有行为在目标 workspace 实跑",
+   "method": "R00 sha256 比对 + TAP 解析",
+   "evidence": "verifier/report.json"
+  },
+  {
+   "id": "R20",
+   "category": "判分器",
+   "criterion": "3. verifier 独立设计",
+   "text": "S 组：真实冒烟 + jsdom 启动 + 性能预算（150 create < 8000ms）",
+   "method": "S01–S03",
+   "evidence": "verifier/report.json"
+  },
+  {
+   "id": "R21",
+   "category": "区分度",
+   "criterion": "4. 不完整实现与规避测试不通过；不同正确实现均通过",
+   "text": "ALT（快照式 undo/redo 第二套正确实现）64/64 PASS",
+   "method": "check_discrimination.py",
+   "evidence": "verifier/discrimination-report.json"
+  },
+  {
+   "id": "R22",
+   "category": "区分度",
+   "criterion": "4. 区分度",
+   "text": "S1 跳过 v1 迁移：FAIL 且命中 B02/B03/B04/C08",
+   "method": "check_discrimination.py",
+   "evidence": "verifier/discrimination-report.json"
+  },
+  {
+   "id": "R23",
+   "category": "区分度",
+   "criterion": "4. 区分度",
+   "text": "S2 跳过 payload 校验：FAIL 且命中 A08/B13",
+   "method": "check_discrimination.py",
+   "evidence": "verifier/discrimination-report.json"
+  },
+  {
+   "id": "R24",
+   "category": "区分度",
+   "criterion": "4. 区分度",
+   "text": "S3 无撤销/重做：FAIL 且命中 B14–B20/C02–C06",
+   "method": "check_discrimination.py",
+   "evidence": "verifier/discrimination-report.json"
+  },
+  {
+   "id": "R25",
+   "category": "区分度",
+   "criterion": "4. 区分度",
+   "text": "S4 无审计：FAIL 且命中 B09/B10/C07",
+   "method": "check_discrimination.py",
+   "evidence": "verifier/discrimination-report.json"
+  },
+  {
+   "id": "R26",
+   "category": "区分度",
+   "criterion": "4. 区分度",
+   "text": "S5–S8（安全假修复/盲导入/无备份回退/历史不持久化）：各自 FAIL 且命中 must_fail",
+   "method": "check_discrimination.py",
+   "evidence": "verifier/discrimination-report.json"
+  },
+  {
+   "id": "R27",
+   "category": "来源授权",
+   "criterion": "5. 附来源与授权说明",
+   "text": "LICENSE 为 MIT 且明确允许 AI 训练/评测/改写",
+   "method": "check_package 文本检查",
+   "evidence": "LICENSE"
+  },
+  {
+   "id": "R28",
+   "category": "来源授权",
+   "criterion": "5. 来源授权",
+   "text": "SOURCES.md 声明原创 + 纯合成数据 + 无真实数据/凭证/PII",
+   "method": "check_package 文本检查",
+   "evidence": "SOURCES.md"
+  },
+  {
+   "id": "R29",
+   "category": "来源授权",
+   "criterion": "5. 来源授权",
+   "text": "THIRD-PARTY.md 列明 electron/jsdom 版本与许可（不随包分发）",
+   "method": "check_package 检查",
+   "evidence": "THIRD-PARTY.md"
+  },
+  {
+   "id": "R30",
+   "category": "来源授权",
+   "criterion": "5. 来源授权",
+   "text": "UNIQUENESS.md 说明选题去重与原创性",
+   "method": "check_package 检查",
+   "evidence": "UNIQUENESS.md"
+  },
+  {
+   "id": "R31",
+   "category": "来源授权",
+   "criterion": "5. 来源授权",
+   "text": "fixtures 为合成样例（repairs-v1.sample.json / 两份 CSV）",
+   "method": "check_package 检查",
+   "evidence": "fixtures/"
+  },
+  {
+   "id": "R32",
+   "category": "来源授权",
+   "criterion": "5. 来源授权",
+   "text": "MANIFEST.sha256 + package-report.json 自检：4/4 parts present + manifest ok",
+   "method": "tools/check_package.py --no-write",
+   "evidence": "logs/check_package.log"
+  }
+ ]
+}
