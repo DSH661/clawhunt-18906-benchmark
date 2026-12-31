@@ -1,0 +1,1839 @@
+diff --git a/main.js b/main.js
+index fed6fe4..e5d9acb 100644
+--- a/main.js
++++ b/main.js
+@@ -1,5 +1,5 @@
+-/* main.js — 遗留单文件主进程（initial）：nodeIntegration:true + contextIsolation:false。
+- * 数据读写不在主进程：renderer/store.js 直接 require('fs') 读写 userData/repairs-v1.json。
++/* main.js — 迁移后的主进程装配：仓储层（分片/原子写/迁移链）→ 审计/历史 → 服务 → IPC 注册 → 安全窗口。
++ * webPreferences: nodeIntegration:false, contextIsolation:true, preload=preload.js（只暴露 window.repairs）。
+  * REPAIRS_SMOKE=1 时走真实开窗冒烟（截图 + console 错误统计）。
+  */
+ 'use strict';
+@@ -7,6 +7,12 @@
+ const path = require('path');
+ const fs = require('fs');
+ const { app, BrowserWindow, Menu } = require('electron');
++const contract = require('./shared/ipc-contract');
++const { createRepo } = require('./main/store/repo');
++const { createAudit } = require('./main/store/audit');
++const { createHistory } = require('./main/store/history');
++const { createServices } = require('./main/domain');
++const { registerIpc } = require('./main/ipc/register');
+ 
+ const APP_ROOT = __dirname;
+ const IS_SMOKE = process.env.REPAIRS_SMOKE === '1';
+@@ -23,13 +29,28 @@ function buildMenu() {
+   ]));
+ }
+ 
++function wire() {
++  const dataDir = process.env.REPAIRS_DATA_DIR || app.getPath('userData');
++  const repo = createRepo({ dataDir: dataDir });
++  repo.init();
++  const audit = createAudit({ file: repo.auditPath });
++  repo.bootAuditEvents.forEach(function (ev) { audit.append(ev); });
++  const history = createHistory({ repo: repo, limit: contract.HISTORY_LIMIT });
++  const services = createServices({ repo: repo, history: history, audit: audit });
++  history.setApplier(services.applyEffects);
++  history.load();
++  registerIpc({ services: services, repo: repo, history: history, audit: audit });
++  return { repo: repo, history: history, audit: audit, services: services };
++}
++
+ function createWindow() {
+   const win = new BrowserWindow({
+     width: 1200,
+     height: 800,
+     webPreferences: {
+-      nodeIntegration: true,
+-      contextIsolation: false,
++      preload: path.join(APP_ROOT, 'preload.js'),
++      nodeIntegration: false,
++      contextIsolation: true,
+       sandbox: false,
+     },
+   });
+@@ -69,6 +90,7 @@ function runSmoke(win) {
+ 
+ app.whenReady().then(() => {
+   buildMenu();
++  wire();
+   const win = createWindow();
+   if (IS_SMOKE) runSmoke(win);
+   app.on('activate', () => {
+diff --git a/main/domain/index.js b/main/domain/index.js
+new file mode 100644
+index 0000000..a4d746b
+--- /dev/null
++++ b/main/domain/index.js
+@@ -0,0 +1,436 @@
++/* main/domain/index.js — 业务服务：既有 17 个通道的实现 + v1/v2/v3 新通道
++ * （data:migrate / data:importCsv / storage:info / history:* / audit:list）。
++ * 所有变更以命令对象记入 history（可撤销/重做），并追加审计（audit.jsonl）。
++ */
++'use strict';
++
++const contract = require('../../shared/ipc-contract');
++const CHANNELS = contract.CHANNELS;
++const CATEGORIES = contract.CATEGORIES;
++const PRIORITIES = contract.PRIORITIES;
++const ROLES = contract.ROLES;
++const TICKET_STATUSES = contract.TICKET_STATUSES;
++
++function fail(code, message) {
++  const e = new Error(message || code);
++  e.code = code;
++  throw e;
++}
++function nowIso() { return new Date().toISOString(); }
++function clone(x) { return x === undefined || x === null ? x : JSON.parse(JSON.stringify(x)); }
++function str(v) { return typeof v === 'string' ? v.trim() : ''; }
++function sortById(list) { return list.slice().sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; }); }
++function changedFields(before, after) {
++  const keys = Object.keys(after).filter(function (k) { return JSON.stringify(before[k]) !== JSON.stringify(after[k]); });
++  return keys.sort().join(',');
++}
++
++function createServices(options) {
++  const repo = options.repo;
++  const history = options.history;
++  const audit = options.audit;
++
++  /* 撤销/重做时回放 effects：before=null 表示删除，非 null 表示写回快照 */
++  function applyEffects(effects, direction) {
++    const list = direction === 'undo' ? effects.slice().reverse() : effects.slice();
++    list.forEach(function (ef) {
++      const snap = direction === 'undo' ? ef.before : ef.after;
++      if (snap === null || snap === undefined) repo.removeEntity(ef.entityType, ef.entityId);
++      else repo.replaceEntity(ef.entityType, clone(snap));
++    });
++    repo.persist();
++  }
++
++  const handlers = {};
++
++  /* ---------------- dashboard ---------------- */
++  handlers[CHANNELS.DASHBOARD_SUMMARY] = function () {
++    const tickets = repo.allTickets();
++    const t = { open: 0, assigned: 0, done: 0, cancelled: 0, total: tickets.length };
++    tickets.forEach(function (x) { if (t[x.status] !== undefined) t[x.status] += 1; });
++    return {
++      buildings: repo.state.buildings.length,
++      residents: repo.allResidents().length,
++      tickets: t,
++      inspections: repo.allInspections().length,
++    };
++  };
++
++  /* ---------------- buildings ---------------- */
++  handlers[CHANNELS.BUILDINGS_LIST] = function (p) {
++    const q = str(p.query).toLowerCase();
++    let items = repo.listBuildings();
++    if (q) items = items.filter(function (b) { return (b.name + ' ' + b.address).toLowerCase().indexOf(q) !== -1; });
++    return { items: items, total: items.length };
++  };
++
++  handlers[CHANNELS.BUILDINGS_CREATE] = function (p) {
++    const rec = { id: repo.nextId('building', 'BLD'), name: str(p.name), address: str(p.address), floors: p.floors, note: str(p.note), createdAt: nowIso() };
++    repo.insertEntity('building', rec);
++    repo.persist();
++    history.record({
++      type: 'create', summary: '新建楼栋 ' + rec.id + ' ' + rec.name,
++      effects: [{ entityType: 'building', entityId: rec.id, before: null, after: clone(rec) }],
++    });
++    audit.append({ action: 'building.create', entity: 'building', entityId: rec.id, detail: { name: rec.name, floors: rec.floors } });
++    return { building: clone(rec) };
++  };
++
++  handlers[CHANNELS.BUILDINGS_UPDATE] = function (p) {
++    const cur = repo.getBuilding(p.id);
++    if (!cur) fail('NOT_FOUND', 'building not found: ' + String(p.id));
++    const before = clone(cur);
++    const rec = clone(cur);
++    if (p.name !== undefined) rec.name = str(p.name);
++    if (p.address !== undefined) rec.address = str(p.address);
++    if (p.floors !== undefined) rec.floors = p.floors;
++    if (p.note !== undefined) rec.note = str(p.note);
++    repo.replaceEntity('building', rec);
++    repo.persist();
++    const fields = changedFields(before, rec);
++    history.record({
++      type: 'update', summary: '编辑楼栋 ' + rec.id + '（' + (fields || '无变化') + '）',
++      mergeKey: 'building:' + rec.id + ':' + fields,
++      effects: [{ entityType: 'building', entityId: rec.id, before: before, after: clone(rec) }],
++    });
++    audit.append({ action: 'building.update', entity: 'building', entityId: rec.id, detail: { fields: fields } });
++    return { building: clone(rec) };
++  };
++
++  handlers[CHANNELS.BUILDINGS_DELETE] = function (p) {
++    const cur = repo.getBuilding(p.id);
++    if (!cur) fail('NOT_FOUND', 'building not found: ' + String(p.id));
++    const used = repo.allResidents().some(function (r) { return r.buildingId === cur.id; })
++      || repo.allTickets().some(function (t) { return t.buildingId === cur.id; });
++    if (used) fail('BUILDING_IN_USE', 'building has residents or tickets: ' + cur.id);
++    repo.removeEntity('building', cur.id);
++    repo.persist();
++    history.record({
++      type: 'delete', summary: '删除楼栋 ' + cur.id + ' ' + cur.name,
++      effects: [{ entityType: 'building', entityId: cur.id, before: clone(cur), after: null }],
++    });
++    audit.append({ action: 'building.delete', entity: 'building', entityId: cur.id, detail: { name: cur.name } });
++    return { deleted: cur.id };
++  };
++
++  /* ---------------- residents ---------------- */
++  handlers[CHANNELS.RESIDENTS_LIST] = function (p) {
++    const q = str(p.query).toLowerCase();
++    let items = repo.allResidents();
++    if (p.buildingId) items = items.filter(function (r) { return r.buildingId === p.buildingId; });
++    if (q) items = items.filter(function (r) { return (r.name + ' ' + r.phone + ' ' + r.unit).toLowerCase().indexOf(q) !== -1; });
++    items = sortById(items);
++    return { items: items, total: items.length };
++  };
++
++  handlers[CHANNELS.RESIDENTS_CREATE] = function (p) {
++    if (!repo.getBuilding(p.buildingId)) fail('BUILDING_NOT_FOUND', 'building not found: ' + String(p.buildingId));
++    const role = p.role === undefined ? 'owner' : str(p.role);
++    const rec = {
++      id: repo.nextId('resident', 'RES'), name: str(p.name), phone: str(p.phone),
++      buildingId: p.buildingId, unit: str(p.unit), role: role, createdAt: nowIso(),
++    };
++    repo.insertEntity('resident', rec);
++    repo.persist();
++    history.record({
++      type: 'create', summary: '新建住户 ' + rec.id + ' ' + rec.name,
++      effects: [{ entityType: 'resident', entityId: rec.id, before: null, after: clone(rec) }],
++    });
++    audit.append({ action: 'resident.create', entity: 'resident', entityId: rec.id, detail: { name: rec.name, buildingId: rec.buildingId } });
++    return { resident: clone(rec) };
++  };
++
++  handlers[CHANNELS.RESIDENTS_UPDATE] = function (p) {
++    const cur = repo.getResident(p.id);
++    if (!cur) fail('NOT_FOUND', 'resident not found: ' + String(p.id));
++    const before = clone(cur);
++    const rec = clone(cur);
++    if (p.name !== undefined) rec.name = str(p.name);
++    if (p.phone !== undefined) rec.phone = str(p.phone);
++    if (p.unit !== undefined) rec.unit = str(p.unit);
++    if (p.role !== undefined) rec.role = str(p.role);
++    repo.replaceEntity('resident', rec);
++    repo.persist();
++    const fields = changedFields(before, rec);
++    history.record({
++      type: 'update', summary: '编辑住户 ' + rec.id + '（' + (fields || '无变化') + '）',
++      mergeKey: 'resident:' + rec.id + ':' + fields,
++      effects: [{ entityType: 'resident', entityId: rec.id, before: before, after: clone(rec) }],
++    });
++    audit.append({ action: 'resident.update', entity: 'resident', entityId: rec.id, detail: { fields: fields } });
++    return { resident: clone(rec) };
++  };
++
++  handlers[CHANNELS.RESIDENTS_DELETE] = function (p) {
++    const cur = repo.getResident(p.id);
++    if (!cur) fail('NOT_FOUND', 'resident not found: ' + String(p.id));
++    if (repo.allTickets().some(function (t) { return t.residentId === cur.id; })) fail('RESIDENT_HAS_TICKETS', 'resident has tickets: ' + cur.id);
++    repo.removeEntity('resident', cur.id);
++    repo.persist();
++    history.record({
++      type: 'delete', summary: '删除住户 ' + cur.id + ' ' + cur.name,
++      effects: [{ entityType: 'resident', entityId: cur.id, before: clone(cur), after: null }],
++    });
++    audit.append({ action: 'resident.delete', entity: 'resident', entityId: cur.id, detail: { name: cur.name } });
++    return { deleted: cur.id };
++  };
++
++  /* ---------------- tickets ---------------- */
++  handlers[CHANNELS.TICKETS_LIST] = function (p) {
++    const q = str(p.query).toLowerCase();
++    let items = repo.allTickets();
++    if (p.status) items = items.filter(function (t) { return t.status === p.status; });
++    if (p.priority) items = items.filter(function (t) { return t.priority === p.priority; });
++    if (p.buildingId) items = items.filter(function (t) { return t.buildingId === p.buildingId; });
++    if (q) items = items.filter(function (t) { return (t.title + ' ' + t.description).toLowerCase().indexOf(q) !== -1; });
++    items = sortById(items);
++    return { items: items, total: items.length };
++  };
++
++  handlers[CHANNELS.TICKETS_CREATE] = function (p) {
++    const res = repo.getResident(p.residentId);
++    if (!res) fail('RESIDENT_NOT_FOUND', 'resident not found: ' + String(p.residentId));
++    const ts = nowIso();
++    const rec = {
++      id: repo.nextId('ticket', 'TKT'), residentId: res.id, buildingId: res.buildingId,
++      category: p.category, title: str(p.title), description: str(p.description),
++      priority: p.priority === undefined ? 'normal' : p.priority,
++      status: 'open', assignee: null, resolution: null, cancelReason: null,
++      createdAt: ts, updatedAt: ts, assignedAt: null, completedAt: null,
++    };
++    repo.insertEntity('ticket', rec);
++    repo.persist();
++    history.record({
++      type: 'create', summary: '新建工单 ' + rec.id + ' ' + rec.title,
++      effects: [{ entityType: 'ticket', entityId: rec.id, before: null, after: clone(rec) }],
++    });
++    audit.append({ action: 'ticket.create', entity: 'ticket', entityId: rec.id, detail: { title: rec.title, priority: rec.priority } });
++    return { ticket: clone(rec) };
++  };
++
++  handlers[CHANNELS.TICKETS_UPDATE] = function (p) {
++    const cur = repo.getTicket(p.id);
++    if (!cur) fail('NOT_FOUND', 'ticket not found: ' + String(p.id));
++    if (cur.status === 'done' || cur.status === 'cancelled') fail('TICKET_CLOSED', 'ticket is closed: ' + cur.id);
++    const before = clone(cur);
++    const rec = clone(cur);
++    if (p.title !== undefined) rec.title = str(p.title);
++    if (p.description !== undefined) rec.description = str(p.description);
++    if (p.category !== undefined) rec.category = p.category;
++    if (p.priority !== undefined) rec.priority = p.priority;
++    rec.updatedAt = nowIso();
++    repo.replaceEntity('ticket', rec);
++    repo.persist();
++    const fields = changedFields(before, rec);
++    history.record({
++      type: 'update', summary: '编辑工单 ' + rec.id + '（' + (fields || '无变化') + '）',
++      mergeKey: 'ticket:' + rec.id + ':' + fields,
++      effects: [{ entityType: 'ticket', entityId: rec.id, before: before, after: clone(rec) }],
++    });
++    audit.append({ action: 'ticket.update', entity: 'ticket', entityId: rec.id, detail: { fields: fields } });
++    return { ticket: clone(rec) };
++  };
++
++  handlers[CHANNELS.TICKETS_ASSIGN] = function (p) {
++    const cur = repo.getTicket(p.id);
++    if (!cur) fail('NOT_FOUND', 'ticket not found: ' + String(p.id));
++    if (cur.status !== 'open') fail('INVALID_STATUS', 'ticket is not open: ' + cur.status);
++    const before = clone(cur);
++    const rec = clone(cur);
++    rec.assignee = str(p.assignee);
++    rec.status = 'assigned';
++    rec.assignedAt = nowIso();
++    rec.updatedAt = rec.assignedAt;
++    repo.replaceEntity('ticket', rec);
++    repo.persist();
++    history.record({
++      type: 'update', summary: '派单 ' + rec.id + ' → ' + rec.assignee,
++      effects: [{ entityType: 'ticket', entityId: rec.id, before: before, after: clone(rec) }],
++    });
++    audit.append({ action: 'ticket.assign', entity: 'ticket', entityId: rec.id, detail: { assignee: rec.assignee } });
++    return { ticket: clone(rec) };
++  };
++
++  handlers[CHANNELS.TICKETS_COMPLETE] = function (p) {
++    const cur = repo.getTicket(p.id);
++    if (!cur) fail('NOT_FOUND', 'ticket not found: ' + String(p.id));
++    if (cur.status !== 'assigned') fail('INVALID_STATUS', 'ticket is not assigned: ' + cur.status);
++    const before = clone(cur);
++    const rec = clone(cur);
++    rec.resolution = str(p.resolution);
++    rec.status = 'done';
++    rec.completedAt = nowIso();
++    rec.updatedAt = rec.completedAt;
++    repo.replaceEntity('ticket', rec);
++    repo.persist();
++    history.record({
++      type: 'update', summary: '完成工单 ' + rec.id,
++      effects: [{ entityType: 'ticket', entityId: rec.id, before: before, after: clone(rec) }],
++    });
++    audit.append({ action: 'ticket.complete', entity: 'ticket', entityId: rec.id, detail: { resolution: rec.resolution } });
++    return { ticket: clone(rec) };
++  };
++
++  handlers[CHANNELS.TICKETS_CANCEL] = function (p) {
++    const cur = repo.getTicket(p.id);
++    if (!cur) fail('NOT_FOUND', 'ticket not found: ' + String(p.id));
++    if (cur.status === 'done' || cur.status === 'cancelled') fail('INVALID_STATUS', 'ticket is closed: ' + cur.status);
++    const before = clone(cur);
++    const rec = clone(cur);
++    rec.status = 'cancelled';
++    rec.cancelReason = str(p.reason);
++    rec.updatedAt = nowIso();
++    repo.replaceEntity('ticket', rec);
++    repo.persist();
++    history.record({
++      type: 'update', summary: '取消工单 ' + rec.id,
++      effects: [{ entityType: 'ticket', entityId: rec.id, before: before, after: clone(rec) }],
++    });
++    audit.append({ action: 'ticket.cancel', entity: 'ticket', entityId: rec.id, detail: { reason: rec.cancelReason } });
++    return { ticket: clone(rec) };
++  };
++
++  /* ---------------- inspections ---------------- */
++  handlers[CHANNELS.INSPECTIONS_LIST] = function (p) {
++    let items = repo.allInspections();
++    if (p.buildingId) items = items.filter(function (i) { return i.buildingId === p.buildingId; });
++    items = sortById(items);
++    return { items: items, total: items.length };
++  };
++
++  handlers[CHANNELS.INSPECTIONS_CREATE] = function (p) {
++    if (!repo.getBuilding(p.buildingId)) fail('BUILDING_NOT_FOUND', 'building not found: ' + String(p.buildingId));
++    const items = (p.items || []).map(function (it) { return { name: str(it.name), result: it.result, note: str(it.note) }; });
++    const issueCount = items.filter(function (it) { return it.result === 'issue'; }).length;
++    const rec = {
++      id: repo.nextId('inspection', 'INS'), buildingId: p.buildingId, inspector: str(p.inspector),
++      date: p.date, items: items, issueCount: issueCount, createdAt: nowIso(),
++    };
++    repo.insertEntity('inspection', rec);
++    repo.persist();
++    history.record({
++      type: 'create', summary: '新建巡检 ' + rec.id + '（问题 ' + issueCount + ' 项）',
++      effects: [{ entityType: 'inspection', entityId: rec.id, before: null, after: clone(rec) }],
++    });
++    audit.append({ action: 'inspection.create', entity: 'inspection', entityId: rec.id, detail: { buildingId: rec.buildingId, issueCount: issueCount } });
++    return { inspection: clone(rec) };
++  };
++
++  /* ---------------- data:* ---------------- */
++  handlers[CHANNELS.DATA_MIGRATE] = function (p) {
++    const r = repo.migrate({ to: p.to });
++    audit.append({ action: 'data.migrate', entity: null, entityId: null, detail: r });
++    return r;
++  };
++
++  handlers[CHANNELS.STORAGE_INFO] = function () {
++    return repo.storageInfo();
++  };
++
++  const IMPORT_HEADERS = {
++    residents: ['name', 'phone', 'buildingId', 'unit', 'role'],
++    tickets: ['residentId', 'category', 'title', 'description', 'priority'],
++  };
++
++  function parseCsvLines(csv) {
++    let lines = String(csv).replace(/\r/g, '').split('\n');
++    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
++    return lines;
++  }
++
++  handlers[CHANNELS.DATA_IMPORT_CSV] = function (p) {
++    const entity = p.entity;
++    const expected = IMPORT_HEADERS[entity];
++    const lines = parseCsvLines(p.csv);
++    if (!lines.length) fail('VALIDATION', 'csv is empty');
++    const header = lines[0].split(',').map(function (s) { return s.trim(); });
++    if (header.length !== expected.length || header.some(function (h, i) { return h !== expected[i]; })) {
++      fail('VALIDATION', 'invalid csv header for ' + entity + '; expected ' + expected.join(','));
++    }
++    const failures = [];
++    const created = [];
++    let total = 0;
++    for (let i = 1; i < lines.length; i++) {
++      const lineNo = i + 1;
++      const raw = lines[i];
++      if (raw.trim() === '') continue;
++      total += 1;
++      const f = raw.split(',').map(function (s) { return s.trim(); });
++      try {
++        if (f.length < expected.length) fail('VALIDATION', 'wrong column count (' + f.length + ')');
++        if (entity === 'residents') {
++          const name = f[0], phone = f[1], buildingId = f[2], unit = f[3] || '', role = f[4] || 'owner';
++          if (!name) fail('VALIDATION', 'name is required');
++          if (!phone) fail('VALIDATION', 'phone is required');
++          if (!repo.getBuilding(buildingId)) fail('BUILDING_NOT_FOUND', 'building not found: ' + buildingId);
++          if (ROLES.indexOf(role) === -1) fail('VALIDATION', 'role must be one of ' + ROLES.join(','));
++          const rec = { id: repo.nextId('resident', 'RES'), name: name, phone: phone, buildingId: buildingId, unit: unit, role: role, createdAt: nowIso() };
++          repo.insertEntity('resident', rec);
++          created.push(rec);
++        } else {
++          const residentId = f[0], category = f[1], title = f[2], description = f[3] || '', priority = f[4] || 'normal';
++          const res = repo.getResident(residentId);
++          if (!res) fail('RESIDENT_NOT_FOUND', 'resident not found: ' + residentId);
++          if (CATEGORIES.indexOf(category) === -1) fail('VALIDATION', 'category must be one of ' + CATEGORIES.join(','));
++          if (!title) fail('VALIDATION', 'title is required');
++          if (PRIORITIES.indexOf(priority) === -1) fail('VALIDATION', 'priority must be one of ' + PRIORITIES.join(','));
++          const ts = nowIso();
++          const rec = {
++            id: repo.nextId('ticket', 'TKT'), residentId: res.id, buildingId: res.buildingId,
++            category: category, title: title, description: description, priority: priority,
++            status: 'open', assignee: null, resolution: null, cancelReason: null,
++            createdAt: ts, updatedAt: ts, assignedAt: null, completedAt: null,
++          };
++          repo.insertEntity('ticket', rec);
++          created.push(rec);
++        }
++      } catch (e) {
++        if (e && e.code === 'VALIDATION') failures.push({ line: lineNo, reason: e.message });
++        else if (e && e.code === 'BUILDING_NOT_FOUND') failures.push({ line: lineNo, reason: e.message });
++        else if (e && e.code === 'RESIDENT_NOT_FOUND') failures.push({ line: lineNo, reason: e.message });
++        else failures.push({ line: lineNo, reason: 'invalid row' });
++      }
++    }
++    repo.persist();
++    if (created.length) {
++      const et = entity === 'residents' ? 'resident' : 'ticket';
++      history.record({
++        type: 'import', summary: 'CSV 导入 ' + entity + ' ×' + created.length,
++        effects: created.map(function (rec) { return { entityType: et, entityId: rec.id, before: null, after: clone(rec) }; }),
++      });
++    }
++    audit.append({ action: 'data.import', entity: entity, entityId: null, detail: { imported: created.length, skipped: failures.length } });
++    return { entity: entity, total: total, imported: created.length, skipped: failures.length, failures: failures };
++  };
++
++  /* ---------------- history / audit ---------------- */
++  handlers[CHANNELS.HISTORY_STATUS] = function () { return history.status(); };
++
++  handlers[CHANNELS.HISTORY_LIST] = function () { return history.list(); };
++
++  handlers[CHANNELS.HISTORY_UNDO] = function () {
++    const entry = history.undo();
++    audit.append({ action: 'history.undo', entity: null, entityId: null, detail: { seq: entry.seq, summary: entry.summary } });
++    return { undone: { seq: entry.seq, type: entry.type, summary: entry.summary }, status: history.status() };
++  };
++
++  handlers[CHANNELS.HISTORY_REDO] = function () {
++    const entry = history.redo();
++    audit.append({ action: 'history.redo', entity: null, entityId: null, detail: { seq: entry.seq, summary: entry.summary } });
++    return { redone: { seq: entry.seq, type: entry.type, summary: entry.summary }, status: history.status() };
++  };
++
++  handlers[CHANNELS.AUDIT_LIST] = function (p) {
++    return audit.list({ limit: p.limit });
++  };
++
++  function dispatch(channel, payload) {
++    const h = handlers[channel];
++    if (!h) fail('VALIDATION', 'unknown channel: ' + String(channel));
++    return h(payload || {});
++  }
++
++  return { dispatch: dispatch, applyEffects: applyEffects, handlers: handlers };
++}
++
++module.exports = { createServices };
+diff --git a/main/ipc/register.js b/main/ipc/register.js
+new file mode 100644
+index 0000000..b0775ab
+--- /dev/null
++++ b/main/ipc/register.js
+@@ -0,0 +1,32 @@
++/* main/ipc/register.js — 在主进程按统一契约注册全部通道 handler：
++ * 先做 payload 校验（坏 payload → VALIDATION 信封），再分派到 domain 服务；
++ * 未知异常一律收敛为 INTERNAL（不泄漏堆栈/路径）。
++ */
++'use strict';
++
++const { ipcMain } = require('electron');
++const contract = require('../../shared/ipc-contract');
++
++function registerIpc(deps) {
++  contract.ALL_CHANNELS.forEach(function (channel) {
++    ipcMain.handle(channel, async function (_event, payload) {
++      try {
++        const p = payload === undefined || payload === null ? {} : payload;
++        const invalid = contract.validate(channel, p);
++        if (invalid) {
++          return { ok: false, error: { code: contract.ERROR_CODES.VALIDATION, message: invalid } };
++        }
++        const data = await deps.services.dispatch(channel, p);
++        return { ok: true, data: data };
++      } catch (e) {
++        const known = e && e.code && contract.ERROR_CODES[e.code];
++        if (known) {
++          return { ok: false, error: { code: e.code, message: String(e.message || e.code) } };
++        }
++        return { ok: false, error: { code: contract.ERROR_CODES.INTERNAL, message: 'internal error' } };
++      }
++    });
++  });
++}
++
++module.exports = { registerIpc };
+diff --git a/main/store/audit.js b/main/store/audit.js
+new file mode 100644
+index 0000000..e57eadf
+--- /dev/null
++++ b/main/store/audit.js
+@@ -0,0 +1,44 @@
++/* main/store/audit.js — 追加式审计日志（data/audit.jsonl，每行一条 JSON）。
++ * 记录谁/何时/做了什么（action）、对象（entity/entityId）与细节（detail）；撤销/重做不会删历史。
++ */
++'use strict';
++
++const fs = require('fs');
++const path = require('path');
++
++function readEntries(file) {
++  if (!fs.existsSync(file)) return [];
++  const lines = fs.readFileSync(file, 'utf8').split('\n');
++  const out = [];
++  lines.forEach(function (l) {
++    const s = l.trim();
++    if (!s) return;
++    try { out.push(JSON.parse(s)); } catch (e) { /* 跳过损坏行 */ }
++  });
++  return out;
++}
++
++function appendRaw(file, entry) {
++  const cur = readEntries(file);
++  const id = (cur.length ? cur[cur.length - 1].id : 0) + 1;
++  const e = Object.assign({
++    id: id, ts: new Date().toISOString(), actor: 'local',
++    action: '', entity: null, entityId: null, detail: null,
++  }, entry);
++  fs.mkdirSync(path.dirname(file), { recursive: true });
++  fs.appendFileSync(file, JSON.stringify(e) + '\n');
++  return e;
++}
++
++function createAudit(options) {
++  const file = options.file;
++  function append(entry) { return appendRaw(file, entry); }
++  function list(opts) {
++    const limit = Math.min((opts && opts.limit) || 50, 200);
++    const all = readEntries(file);
++    return { items: all.slice(-limit), total: all.length };
++  }
++  return { file: file, append: append, list: list };
++}
++
++module.exports = { createAudit, appendRaw, readEntries };
+diff --git a/main/store/history.js b/main/store/history.js
+new file mode 100644
+index 0000000..1894b4c
+--- /dev/null
++++ b/main/store/history.js
+@@ -0,0 +1,89 @@
++/* main/store/history.js — 命令式撤销/重做栈（持久化到 data/history.json）。
++ *   - 每条命令 = {seq, ts, type, summary, mergeKey, effects:[{entityType, entityId, before, after}]}
++ *   - 撤销/重做按 effects 的 before/after 快照回放（null 表示不存在）；
++ *   - 连续的同实体同字段集合 update 合并为一条（mergeKey 相同）；
++ *   - 栈上限 100（超出丢弃最旧）；新命令清空 redo；
++ *   - 撤销/重做由 services 的 applyEffects 回调执行，并写审计。
++ */
++'use strict';
++
++function createHistory(options) {
++  const repo = options.repo;
++  const limit = options.limit || 100;
++  let applyEffects = options.applyEffects || null;
++  function setApplier(fn) { applyEffects = fn; }
++
++  let h = { seq: 0, undo: [], redo: [] };
++
++  function load() {
++    const d = repo.readJsonFile(repo.historyPath);
++    if (d && Array.isArray(d.undo)) {
++      h = { seq: d.seq || 0, undo: d.undo, redo: Array.isArray(d.redo) ? d.redo : [] };
++    } else {
++      h = { seq: 0, undo: [], redo: [] };
++    }
++    return h;
++  }
++
++  function save() { repo.writeJsonFile(repo.historyPath, h); }
++
++  function record(cmd) {
++    const ts = new Date().toISOString();
++    if (cmd.type === 'update' && cmd.mergeKey && h.undo.length) {
++      const top = h.undo[h.undo.length - 1];
++      if (top.type === 'update' && top.mergeKey === cmd.mergeKey && top.effects.length === 1 && cmd.effects.length === 1) {
++        top.effects[0].after = cmd.effects[0].after;
++        top.summary = cmd.summary;
++        top.ts = ts;
++        h.redo = [];
++        save();
++        return { merged: true, seq: top.seq };
++      }
++    }
++    h.seq += 1;
++    const entry = { seq: h.seq, ts: ts, type: cmd.type, summary: cmd.summary, mergeKey: cmd.mergeKey || null, effects: cmd.effects };
++    h.undo.push(entry);
++    if (h.undo.length > limit) h.undo.shift();
++    h.redo = [];
++    save();
++    return { merged: false, seq: entry.seq };
++  }
++
++  function undo() {
++    if (!h.undo.length) { const e = new Error('nothing to undo'); e.code = 'NOTHING_TO_UNDO'; throw e; }
++    const entry = h.undo.pop();
++    applyEffects(entry.effects, 'undo');
++    h.redo.push(entry);
++    save();
++    return entry;
++  }
++
++  function redo() {
++    if (!h.redo.length) { const e = new Error('nothing to redo'); e.code = 'NOTHING_TO_REDO'; throw e; }
++    const entry = h.redo.pop();
++    applyEffects(entry.effects, 'redo');
++    h.undo.push(entry);
++    save();
++    return entry;
++  }
++
++  function status() {
++    return { canUndo: h.undo.length > 0, canRedo: h.redo.length > 0, undoDepth: h.undo.length, redoDepth: h.redo.length, limit: limit };
++  }
++
++  function list() {
++    const items = h.undo.slice().reverse().map(function (e) {
++      const one = e.effects.length === 1 ? e.effects[0] : null;
++      return {
++        seq: e.seq, ts: e.ts, type: e.type, summary: e.summary,
++        entityType: one ? one.entityType : null, entityId: one ? one.entityId : null,
++        effectCount: e.effects.length,
++      };
++    });
++    return { items: items, limit: limit, undoDepth: h.undo.length, redoDepth: h.redo.length };
++  }
++
++  return { load: load, record: record, undo: undo, redo: redo, status: status, list: list, setApplier: setApplier };
++}
++
++module.exports = { createHistory };
+diff --git a/main/store/repo.js b/main/store/repo.js
+new file mode 100644
+index 0000000..0eeb621
+--- /dev/null
++++ b/main/store/repo.js
+@@ -0,0 +1,398 @@
++/* main/store/repo.js — 主进程仓储层（v2/v3）：
++ *   - 按楼栋分片：data/buildings.json + data/shards/<buildingId>.json + data/meta.json；
++ *   - 原子写：<file>.tmp 写完后，旧 <file> 先轮转为 <file>.bak（旧的 .bak 轮为 .bak2），再 rename 覆盖；
++ *   - 损坏两级回退：主文件解析失败 → .bak → .bak2 → 空库，并记录 lastRecovery；
++ *   - schema v1→v2→v3 版本化迁移链：迁移前备份原件、每步幂等、失败保持原状。
++ */
++'use strict';
++
++const fs = require('fs');
++const path = require('path');
++
++const V3 = 3;
++
++function isDir(p) { try { return fs.statSync(p).isDirectory(); } catch (e) { return false; } }
++function touchDir(p) { fs.mkdirSync(p, { recursive: true }); }
++function clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
++function nowIso() { return new Date().toISOString(); }
++function sortById(list) {
++  return list.slice().sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
++}
++
++function createRepo(options) {
++  const dataDir = options.dataDir;
++  const dataRoot = path.join(dataDir, 'data');
++  const shardsDir = path.join(dataRoot, 'shards');
++  const backupDir = path.join(dataRoot, 'backups');
++  const metaPath = path.join(dataRoot, 'meta.json');
++  const buildingsPath = path.join(dataRoot, 'buildings.json');
++  const historyPath = path.join(dataRoot, 'history.json');
++  const auditPath = path.join(dataRoot, 'audit.jsonl');
++  const legacyPath = path.join(dataDir, 'repairs-v1.json');
++  const v2Paths = {
++    residents: path.join(dataRoot, 'residents.json'),
++    tickets: path.join(dataRoot, 'tickets.json'),
++    inspections: path.join(dataRoot, 'inspections.json'),
++  };
++
++  const state = {
++    schemaVersion: V3,
++    seq: { building: 0, resident: 0, ticket: 0, inspection: 0 },
++    buildings: [],
++    shards: {},
++  };
++  let lastRecovery = null;
++  const bootAuditEvents = [];
++  const dirty = { meta: false, buildings: false, shards: new Set() };
++  function markDirtyShard(bid) { if (bid) dirty.shards.add(bid); }
++
++  /* ---------- 低层读写 ---------- */
++  function readJsonFile(file) {
++    const cands = [file, file + '.bak', file + '.bak2'];
++    let foundAny = false;
++    for (let i = 0; i < cands.length; i++) {
++      if (!fs.existsSync(cands[i])) continue;
++      foundAny = true;
++      try {
++        const data = JSON.parse(fs.readFileSync(cands[i], 'utf8'));
++        if (i > 0) lastRecovery = { file: path.basename(file), source: i === 1 ? 'bak' : 'bak2', at: nowIso() };
++        return data;
++      } catch (e) { /* 尝试下一级 */ }
++    }
++    if (foundAny) lastRecovery = { file: path.basename(file), source: 'empty', at: nowIso() };
++    return null;
++  }
++
++  function writeJsonFile(file, obj) {
++    touchDir(path.dirname(file));
++    const tmp = file + '.tmp';
++    fs.writeFileSync(tmp, JSON.stringify(obj, null, 1));
++    if (fs.existsSync(file)) {
++      if (fs.existsSync(file + '.bak')) {
++        try { fs.renameSync(file + '.bak', file + '.bak2'); } catch (e) { /* ignore */ }
++      }
++      fs.renameSync(file, file + '.bak');
++    }
++    fs.renameSync(tmp, file);
++  }
++
++  /* ---------- 迁移 ---------- */
++  function backupLegacyFile() {
++    touchDir(backupDir);
++    const dest = path.join(backupDir, 'repairs-v1.json');
++    if (!fs.existsSync(dest)) fs.copyFileSync(legacyPath, dest);
++    return 'data/backups/repairs-v1.json';
++  }
++
++  function readLegacyV1() {
++    const raw = fs.readFileSync(legacyPath, 'utf8');
++    const d = JSON.parse(raw);
++    return {
++      version: d.version || 1,
++      seq: Object.assign({ building: 0, resident: 0, ticket: 0, inspection: 0 }, d.seq || {}),
++      buildings: Array.isArray(d.buildings) ? d.buildings : [],
++      residents: Array.isArray(d.residents) ? d.residents : [],
++      tickets: Array.isArray(d.tickets) ? d.tickets : [],
++      inspections: Array.isArray(d.inspections) ? d.inspections : [],
++    };
++  }
++
++  function migrateV1toV2(v1) {
++    writeJsonFile(buildingsPath, { items: v1.buildings });
++    writeJsonFile(v2Paths.residents, { items: v1.residents });
++    writeJsonFile(v2Paths.tickets, { items: v1.tickets });
++    writeJsonFile(v2Paths.inspections, { items: v1.inspections });
++    writeJsonFile(metaPath, { schemaVersion: 2, seq: v1.seq, updatedAt: nowIso() });
++    return v1.seq;
++  }
++
++  function migrateV2toV3(seq) {
++    const b = readJsonFile(buildingsPath) || { items: [] };
++    const r = readJsonFile(v2Paths.residents) || { items: [] };
++    const t = readJsonFile(v2Paths.tickets) || { items: [] };
++    const i = readJsonFile(v2Paths.inspections) || { items: [] };
++    const shards = {};
++    function shardFor(bid) {
++      if (!shards[bid]) shards[bid] = { buildingId: bid, residents: [], tickets: [], inspections: [] };
++      return shards[bid];
++    }
++    (b.items || []).forEach(function (x) { shardFor(x.id); });
++    (r.items || []).forEach(function (x) { shardFor(x.buildingId).residents.push(x); });
++    (t.items || []).forEach(function (x) { shardFor(x.buildingId).tickets.push(x); });
++    (i.items || []).forEach(function (x) { shardFor(x.buildingId).inspections.push(x); });
++    touchDir(shardsDir);
++    Object.keys(shards).forEach(function (bid) {
++      writeJsonFile(path.join(shardsDir, bid + '.json'), shards[bid]);
++    });
++    Object.keys(v2Paths).forEach(function (k) {
++      const f = v2Paths[k];
++      [f, f + '.bak', f + '.bak2'].forEach(function (p) { try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch (e) { /* ignore */ } });
++    });
++    writeJsonFile(metaPath, { schemaVersion: V3, seq: seq, updatedAt: nowIso() });
++    return seq;
++  }
++
++  function currentVersion() {
++    const meta = readJsonFile(metaPath);
++    if (meta && typeof meta.schemaVersion === 'number') return meta.schemaVersion;
++    if (fs.existsSync(legacyPath)) return 1;
++    if (fs.existsSync(v2Paths.residents) || fs.existsSync(v2Paths.tickets)) return 2;
++    return V3;
++  }
++
++  /* 执行迁移链；返回 {fromVersion, toVersion, steps, backup} */
++  function migrate(opts) {
++    const to = (opts && opts.to) || V3;
++    if (to !== 2 && to !== 3) { const e = new Error('to must be 2 or 3'); e.code = 'VALIDATION'; throw e; }
++    const from = currentVersion();
++    if (from >= to) return { fromVersion: from, toVersion: from, steps: [], backup: null };
++    const steps = [];
++    let backup = null;
++    let seq = null;
++    if (from < 2) {
++      if (!fs.existsSync(legacyPath)) { const e = new Error('legacy repairs-v1.json not found'); e.code = 'NOT_FOUND'; throw e; }
++      backup = backupLegacyFile();
++      const v1 = readLegacyV1();
++      seq = migrateV1toV2(v1);
++      steps.push('v1->v2');
++    }
++    if (to >= 3) {
++      if (seq === null) {
++        const meta = readJsonFile(metaPath);
++        seq = (meta && meta.seq) || { building: 0, resident: 0, ticket: 0, inspection: 0 };
++      }
++      seq = migrateV2toV3(seq);
++      steps.push('v2->v3');
++    }
++    reload();
++    return { fromVersion: from, toVersion: to >= 3 ? 3 : 2, steps: steps, backup: backup };
++  }
++
++  /* ---------- 载入 / 持久化 ---------- */
++  function shardFor(bid) {
++    if (!state.shards[bid]) state.shards[bid] = { buildingId: bid, residents: [], tickets: [], inspections: [] };
++    return state.shards[bid];
++  }
++
++  function applySnapshotStateOnly() {
++    state.buildings = [];
++    state.shards = {};
++  }
++
++  function reload() {
++    applySnapshotStateOnly();
++    const meta = readJsonFile(metaPath);
++    if (meta) {
++      state.schemaVersion = meta.schemaVersion || V3;
++      state.seq = Object.assign({ building: 0, resident: 0, ticket: 0, inspection: 0 }, meta.seq || {});
++    }
++    const bl = readJsonFile(buildingsPath);
++    state.buildings = (bl && Array.isArray(bl.items)) ? bl.items : [];
++    state.buildings.forEach(function (b) { shardFor(b.id); });
++    if (isDir(shardsDir)) {
++      fs.readdirSync(shardsDir).forEach(function (fn) {
++        if (!fn.endsWith('.json')) return;
++        const s = readJsonFile(path.join(shardsDir, fn));
++        if (!s || !s.buildingId) return;
++        const cur = shardFor(s.buildingId);
++        cur.residents = Array.isArray(s.residents) ? s.residents : [];
++        cur.tickets = Array.isArray(s.tickets) ? s.tickets : [];
++        cur.inspections = Array.isArray(s.inspections) ? s.inspections : [];
++      });
++    }
++    return state;
++  }
++
++  function init() {
++    touchDir(dataRoot);
++    const meta = readJsonFile(metaPath);
++    if (meta && typeof meta.schemaVersion === 'number') {
++      if (meta.schemaVersion < V3) {
++        const r = migrate({ to: V3 });
++        bootAuditEvents.push({ action: 'data.migrate', detail: { fromVersion: r.fromVersion, toVersion: r.toVersion, steps: r.steps, backup: r.backup, boot: true } });
++      } else {
++        state.schemaVersion = meta.schemaVersion;
++        state.seq = Object.assign({ building: 0, resident: 0, ticket: 0, inspection: 0 }, meta.seq || {});
++        reload();
++      }
++    } else if (fs.existsSync(legacyPath)) {
++      const r = migrate({ to: V3 });
++      bootAuditEvents.push({ action: 'data.migrate', detail: { fromVersion: r.fromVersion, toVersion: r.toVersion, steps: r.steps, backup: r.backup, boot: true } });
++    } else {
++      state.schemaVersion = V3;
++      state.seq = { building: 0, resident: 0, ticket: 0, inspection: 0 };
++      state.buildings = [];
++      state.shards = {};
++      dirty.meta = true;
++      dirty.buildings = true;
++      persist();
++    }
++    return state;
++  }
++
++  function persist() {
++    if (dirty.meta) {
++      writeJsonFile(metaPath, { schemaVersion: state.schemaVersion, seq: state.seq, updatedAt: nowIso() });
++      dirty.meta = false;
++    }
++    if (dirty.buildings) {
++      writeJsonFile(buildingsPath, { items: state.buildings });
++      dirty.buildings = false;
++    }
++    if (dirty.shards.size) {
++      Array.from(dirty.shards).forEach(function (bid) {
++        if (state.shards[bid]) writeJsonFile(path.join(shardsDir, bid + '.json'), state.shards[bid]);
++      });
++      dirty.shards.clear();
++    }
++    /* 删除已不存在楼栋的残留分片文件（含 .bak/.bak2） */
++    if (isDir(shardsDir)) {
++      fs.readdirSync(shardsDir).forEach(function (fn) {
++        if (fn.indexOf('.json') === -1) return;
++        const bid = fn.split('.json')[0];
++        if (!state.shards[bid]) {
++          try { fs.unlinkSync(path.join(shardsDir, fn)); } catch (e) { /* ignore */ }
++        }
++      });
++    }
++  }
++
++  /* ---------- 实体访问 ---------- */
++  function nextId(kind, prefix) {
++    state.seq[kind] = (state.seq[kind] || 0) + 1;
++    dirty.meta = true;
++    return prefix + '-' + String(state.seq[kind]).padStart(4, '0');
++  }
++
++  function listBuildings() { return sortById(state.buildings); }
++  function getBuilding(id) { return state.buildings.find(function (b) { return b.id === id; }) || null; }
++
++  function allOf(kind) {
++    const out = [];
++    Object.keys(state.shards).forEach(function (bid) {
++      const s = state.shards[bid];
++      (s[kind] || []).forEach(function (x) { out.push(x); });
++    });
++    return out;
++  }
++  function allResidents() { return allOf('residents'); }
++  function allTickets() { return allOf('tickets'); }
++  function allInspections() { return allOf('inspections'); }
++
++  function findIn(kind, id) {
++    const keys = Object.keys(state.shards);
++    for (let i = 0; i < keys.length; i++) {
++      const arr = state.shards[keys[i]][kind] || [];
++      const hit = arr.find(function (x) { return x.id === id; });
++      if (hit) return hit;
++    }
++    return null;
++  }
++  function getResident(id) { return findIn('residents', id); }
++  function getTicket(id) { return findIn('tickets', id); }
++  function getInspection(id) { return findIn('inspections', id); }
++
++  function kindOf(entityType) {
++    return entityType === 'resident' ? 'residents' : entityType === 'ticket' ? 'tickets' : 'inspections';
++  }
++  function insertEntity(entityType, rec) {
++    if (entityType === 'building') {
++      state.buildings.push(clone(rec));
++      shardFor(rec.id);
++      dirty.buildings = true;
++      markDirtyShard(rec.id);
++    } else {
++      const kind = kindOf(entityType);
++      shardFor(rec.buildingId)[kind].push(clone(rec));
++      markDirtyShard(rec.buildingId);
++    }
++  }
++  function removeEntity(entityType, id) {
++    if (entityType === 'building') {
++      state.buildings = state.buildings.filter(function (b) { return b.id !== id; });
++      delete state.shards[id];
++      dirty.buildings = true;
++      markDirtyShard(id);
++    } else {
++      const kind = kindOf(entityType);
++      Object.keys(state.shards).forEach(function (bid) {
++        const s = state.shards[bid];
++        const before = (s[kind] || []).length;
++        s[kind] = (s[kind] || []).filter(function (x) { return x.id !== id; });
++        if (s[kind].length !== before) markDirtyShard(bid);
++      });
++    }
++  }
++  function replaceEntity(entityType, rec) {
++    removeEntity(entityType, rec.id);
++    insertEntity(entityType, rec);
++  }
++
++  function snapshotOf(entityType, id) {
++    if (entityType === 'building') { const b = getBuilding(id); return b ? clone(b) : null; }
++    if (entityType === 'resident') { const r = getResident(id); return r ? clone(r) : null; }
++    if (entityType === 'ticket') { const t = getTicket(id); return t ? clone(t) : null; }
++    return null;
++  }
++
++  function storageInfo() {
++    const files = [];
++    function rel(f) { return path.relative(dataDir, f).replace(/\\/g, '/'); }
++    [metaPath, buildingsPath, historyPath, auditPath].forEach(function (f) { if (fs.existsSync(f)) files.push(rel(f)); });
++    if (isDir(shardsDir)) {
++      fs.readdirSync(shardsDir).forEach(function (fn) {
++        if (fn.endsWith('.json') && fn.indexOf('.json.') === -1) files.push(rel(path.join(shardsDir, fn)));
++      });
++    }
++    if (isDir(backupDir)) {
++      fs.readdirSync(backupDir).forEach(function (fn) { files.push(rel(path.join(backupDir, fn))); });
++    }
++    files.sort();
++    return {
++      schemaVersion: state.schemaVersion,
++      layout: 'sharded',
++      dataDir: dataRoot,
++      files: files,
++      counts: {
++        buildings: state.buildings.length,
++        residents: allResidents().length,
++        tickets: allTickets().length,
++        inspections: allInspections().length,
++      },
++      lastRecovery: lastRecovery ? clone(lastRecovery) : null,
++    };
++  }
++
++  /* 整库快照导出/导入（供 ALT 快照式历史实现使用；reference 自身不调用） */
++  function exportState() {
++    return clone({ seq: state.seq, buildings: state.buildings, shards: state.shards });
++  }
++  function importState(snap) {
++    state.seq = clone(snap.seq);
++    state.buildings = clone(snap.buildings);
++    state.shards = clone(snap.shards);
++    dirty.meta = true;
++    dirty.buildings = true;
++    Object.keys(state.shards).forEach(function (bid) { dirty.shards.add(bid); });
++    persist();
++  }
++
++  return {
++    dataDir: dataDir, dataRoot: dataRoot, shardsDir: shardsDir, backupDir: backupDir,
++    exportState: exportState, importState: importState,
++    metaPath: metaPath, buildingsPath: buildingsPath, historyPath: historyPath, auditPath: auditPath, legacyPath: legacyPath,
++    state: state,
++    readJsonFile: readJsonFile, writeJsonFile: writeJsonFile,
++    init: init, reload: reload, persist: persist, migrate: migrate, currentVersion: currentVersion,
++    nextId: nextId, shardFor: shardFor,
++    listBuildings: listBuildings, getBuilding: getBuilding,
++    allResidents: allResidents, allTickets: allTickets, allInspections: allInspections,
++    getResident: getResident, getTicket: getTicket, getInspection: getInspection,
++    insertEntity: insertEntity, removeEntity: removeEntity, replaceEntity: replaceEntity,
++    snapshotOf: snapshotOf, storageInfo: storageInfo,
++    get lastRecovery() { return lastRecovery; },
++    bootAuditEvents: bootAuditEvents,
++  };
++}
++
++module.exports = { createRepo, V3 };
+diff --git a/preload.js b/preload.js
+new file mode 100644
+index 0000000..7e86a0b
+--- /dev/null
++++ b/preload.js
+@@ -0,0 +1,33 @@
++/* preload.js — contextBridge 白名单桥：只向 renderer 暴露 window.repairs（invoke + listChannels）。
++ * 不暴露 ipcRenderer / require / process / fs；未知通道在进入主进程前即被白名单拒绝。
++ */
++'use strict';
++
++const { contextBridge, ipcRenderer } = require('electron');
++const contract = require('./shared/ipc-contract');
++
++const ERR = contract.ERROR_CODES;
++
++function invoke(channel, payload) {
++  if (typeof channel !== 'string' || contract.ALL_CHANNELS.indexOf(channel) === -1) {
++    return Promise.resolve({ ok: false, error: { code: ERR.VALIDATION, message: 'unknown channel: ' + String(channel) } });
++  }
++  let p;
++  try {
++    p = payload === undefined ? null : JSON.parse(JSON.stringify(payload));
++  } catch (e) {
++    return Promise.resolve({ ok: false, error: { code: ERR.VALIDATION, message: 'payload is not serializable' } });
++  }
++  return ipcRenderer.invoke(channel, p).catch(function (e) {
++    const msg = String((e && e.message) || e || '');
++    if (msg.indexOf('No handler registered') !== -1) {
++      return { ok: false, error: { code: ERR.VALIDATION, message: 'unknown channel: ' + String(channel) } };
++    }
++    return { ok: false, error: { code: ERR.INTERNAL, message: 'internal error' } };
++  });
++}
++
++contextBridge.exposeInMainWorld('repairs', {
++  invoke: invoke,
++  listChannels: function () { return contract.ALL_CHANNELS.slice(); },
++});
+diff --git a/renderer/app.js b/renderer/app.js
+index e43b8e0..4f4b78d 100644
+--- a/renderer/app.js
++++ b/renderer/app.js
+@@ -1,85 +1,32 @@
+-/* renderer/app.js — 遗留渲染层（initial）：点击 tab 直接 invoke 并整块重绘 #view-root。
+- * 没有状态层/单向数据流；没有 DOM 级事件委托；数据访问由 renderer/store.js 直接读写 repairs-v1.json。
+- */
++/* renderer/app.js — 应用装配：store 订阅 render；tab 点击 = 一次动作（invoke 取数 → setState）；无 Node 访问。 */
+ 'use strict';
+ (function () {
+-  var root = document.getElementById('view-root');
+-  var current = null;
+-
+-  function invoke(ch, payload) { return Promise.resolve(window.repairs.invoke(ch, payload || {})); }
+-  function esc(s) {
+-    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c];
+-    });
+-  }
+-
+-  async function viewDashboard() {
+-    var r = await invoke('dashboard:summary');
+-    if (!r.ok) return '<p class="error">' + esc(r.error.message) + '</p>';
+-    var d = r.data;
+-    return '<section data-view="dashboard"><h2>总览</h2>'
+-      + '<p data-stat="buildings">楼栋：' + d.buildings + '</p>'
+-      + '<p data-stat="residents">住户：' + d.residents + '</p>'
+-      + '<p data-stat="tickets">工单：' + d.tickets.total + '（待处理 ' + d.tickets.open + ' / 已派单 ' + d.tickets.assigned + ' / 已完成 ' + d.tickets.done + ' / 已取消 ' + d.tickets.cancelled + '）</p>'
+-      + '<p data-stat="inspections">巡检：' + d.inspections + '</p></section>';
+-  }
+-
+-  async function viewBuildings() {
+-    var r = await invoke('buildings:list', {});
+-    if (!r.ok) return '<p class="error">' + esc(r.error.message) + '</p>';
+-    var rows = r.data.items.map(function (b) {
+-      return '<li data-id="' + esc(b.id) + '">' + esc(b.id) + ' ' + esc(b.name) + ' · ' + b.floors + ' 层</li>';
+-    }).join('');
+-    return '<section data-view="buildings"><h2>楼栋</h2><ul class="list">' + rows + '</ul></section>';
+-  }
+-
+-  async function viewResidents() {
+-    var r = await invoke('residents:list', {});
+-    if (!r.ok) return '<p class="error">' + esc(r.error.message) + '</p>';
+-    var rows = r.data.items.map(function (x) {
+-      return '<li data-id="' + esc(x.id) + '">' + esc(x.id) + ' ' + esc(x.name) + ' · ' + esc(x.buildingId) + ' ' + esc(x.unit) + '</li>';
+-    }).join('');
+-    return '<section data-view="residents"><h2>住户</h2><ul class="list">' + rows + '</ul></section>';
+-  }
++  var VIEW_CHANNEL = {
++    dashboard: 'dashboard:summary',
++    buildings: 'buildings:list',
++    residents: 'residents:list',
++    tickets: 'tickets:list',
++    inspections: 'inspections:list',
++  };
+ 
+-  async function viewTickets() {
+-    var r = await invoke('tickets:list', {});
+-    if (!r.ok) return '<p class="error">' + esc(r.error.message) + '</p>';
+-    var rows = r.data.items.map(function (t) {
+-      return '<li data-id="' + esc(t.id) + '" data-status="' + esc(t.status) + '" data-priority="' + esc(t.priority) + '">'
+-        + esc(t.id) + ' [' + esc(t.status) + '] ' + esc(t.title) + '</li>';
+-    }).join('');
+-    return '<section data-view="tickets"><h2>报修工单</h2><ul class="list">' + rows + '</ul></section>';
+-  }
++  var store = window.RepairsStore.createStore({ view: 'dashboard', data: {}, error: null });
++  store.subscribe(function (s) { window.RepairsRender.render(s); });
+ 
+-  async function viewInspections() {
+-    var r = await invoke('inspections:list', {});
+-    if (!r.ok) return '<p class="error">' + esc(r.error.message) + '</p>';
+-    var rows = r.data.items.map(function (x) {
+-      return '<li data-id="' + esc(x.id) + '">' + esc(x.id) + ' ' + esc(x.date) + ' ' + esc(x.inspector) + ' · 问题 ' + x.issueCount + '</li>';
+-    }).join('');
+-    return '<section data-view="inspections"><h2>巡检记录</h2><ul class="list">' + rows + '</ul></section>';
++  function invoke(channel, payload) {
++    return Promise.resolve(window.repairs.invoke(channel, payload || {}));
+   }
+ 
+-  var VIEWS = {
+-    dashboard: viewDashboard, buildings: viewBuildings, residents: viewResidents,
+-    tickets: viewTickets, inspections: viewInspections,
+-  };
+-
+-  async function show(viewName) {
+-    if (!VIEWS[viewName]) viewName = 'dashboard';
+-    current = viewName;
+-    Array.prototype.forEach.call(document.querySelectorAll('#tabs [data-view]'), function (btn) {
+-      btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
+-    });
+-    var html = await VIEWS[viewName]();
+-    root.innerHTML = html;
++  async function load(view) {
++    if (!VIEW_CHANNEL[view]) view = 'dashboard';
++    var r = await invoke(VIEW_CHANNEL[view], {});
++    if (r && r.ok) store.setState({ view: view, data: r.data, error: null });
++    else store.setState({ view: view, data: {}, error: (r && r.error && r.error.message) || 'request failed' });
+   }
+ 
+   Array.prototype.forEach.call(document.querySelectorAll('#tabs [data-view]'), function (btn) {
+-    btn.addEventListener('click', function () { show(btn.getAttribute('data-view')); });
++    btn.addEventListener('click', function () { load(btn.getAttribute('data-view')); });
+   });
+ 
+-  window.__repairsApp = { show: show, current: function () { return current; } };
+-  show('dashboard');
++  window.__repairsApp = { show: load, current: function () { return store.getState().view; } };
++  load('dashboard');
+ })();
+diff --git a/renderer/index.html b/renderer/index.html
+index df2036a..ff19a17 100644
+--- a/renderer/index.html
++++ b/renderer/index.html
+@@ -2,6 +2,7 @@
+ <html lang="zh-CN">
+ <head>
+   <meta charset="utf-8">
++  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>物业报修与巡检台</title>
+   <link rel="stylesheet" href="styles.css">
+@@ -19,6 +20,8 @@
+   </header>
+   <main id="view-root"></main>
+   <script src="store.js"></script>
++  <script src="views.js"></script>
++  <script src="render.js"></script>
+   <script src="app.js"></script>
+ </body>
+ </html>
+diff --git a/renderer/render.js b/renderer/render.js
+new file mode 100644
+index 0000000..1f3a5c5
+--- /dev/null
++++ b/renderer/render.js
+@@ -0,0 +1,31 @@
++/* renderer/render.js — 渲染层：只读 state（view + data + error），把对应视图 HTML 写入 #view-root 并同步 tab 激活态。 */
++'use strict';
++(function () {
++  function render(state) {
++    var root = document.getElementById('view-root');
++    if (!root) return;
++    var view = state.view || 'dashboard';
++    var data = state.data || {};
++    var html;
++    if (state.error) {
++      html = window.RepairsViews.error(state.error);
++    } else if (view === 'dashboard') {
++      html = window.RepairsViews.dashboard(data);
++    } else if (view === 'buildings') {
++      html = window.RepairsViews.buildings(data.items || []);
++    } else if (view === 'residents') {
++      html = window.RepairsViews.residents(data.items || []);
++    } else if (view === 'tickets') {
++      html = window.RepairsViews.tickets(data.items || []);
++    } else if (view === 'inspections') {
++      html = window.RepairsViews.inspections(data.items || []);
++    } else {
++      html = window.RepairsViews.error('unknown view: ' + String(view));
++    }
++    root.innerHTML = html;
++    Array.prototype.forEach.call(document.querySelectorAll('#tabs [data-view]'), function (btn) {
++      btn.classList.toggle('active', btn.getAttribute('data-view') === view);
++    });
++  }
++  window.RepairsRender = { render: render };
++})();
+diff --git a/renderer/store.js b/renderer/store.js
+index bb5d4f6..7e36a66 100644
+--- a/renderer/store.js
++++ b/renderer/store.js
+@@ -1,278 +1,23 @@
+-/* renderer/store.js — 遗留数据层（initial）：renderer 直接 require('fs') 读写单个 repairs-v1.json。
+- * 没有 payload 校验器、没有 schema 迁移链、没有原子写/备份/分片、没有审计日志、没有撤销/重做。
+- * 对外只暴露 window.repairs.invoke(channel, payload) → { ok:true, data } | { ok:false, error:{code,message} }。
+- */
++/* renderer/store.js — 单向数据流状态层：单一 state + setState + 订阅（无 Node 访问、无 DOM 访问）。 */
+ 'use strict';
+ (function () {
+-  const fs = require('fs');
+-  const path = require('path');
+-  const os = require('os');
+-
+-  const DATA_VERSION = 1;
+-  const CATEGORIES = ['plumbing', 'electrical', 'door', 'elevator', 'public', 'other'];
+-  const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
+-  const ROLES = ['owner', 'tenant'];
+-
+-  function dataDir() {
+-    if (process.env.REPAIRS_DATA_DIR) return process.env.REPAIRS_DATA_DIR;
+-    const base = process.env.APPDATA || path.join(os.homedir(), '.config');
+-    return path.join(base, 'property-repairs');
+-  }
+-  function dataFile() { return path.join(dataDir(), 'repairs-v1.json'); }
+-  function blank() {
++  function createStore(initialState) {
++    var state = initialState || {};
++    var listeners = [];
+     return {
+-      version: DATA_VERSION,
+-      seq: { building: 0, resident: 0, ticket: 0, inspection: 0 },
+-      buildings: [], residents: [], tickets: [], inspections: [],
++      getState: function () { return state; },
++      setState: function (patch) {
++        var next = {};
++        Object.keys(state).forEach(function (k) { next[k] = state[k]; });
++        Object.keys(patch || {}).forEach(function (k) { next[k] = patch[k]; });
++        state = next;
++        listeners.slice().forEach(function (fn) { fn(state); });
++      },
++      subscribe: function (fn) {
++        listeners.push(fn);
++        return function () { listeners = listeners.filter(function (x) { return x !== fn; }); };
++      },
+     };
+   }
+-  function load() {
+-    let raw;
+-    try { raw = fs.readFileSync(dataFile(), 'utf8'); } catch (e) { return blank(); }
+-    return JSON.parse(raw);
+-  }
+-  function save(db) {
+-    fs.mkdirSync(dataDir(), { recursive: true });
+-    fs.writeFileSync(dataFile(), JSON.stringify(db, null, 1));
+-  }
+-  function fail(code, message) { const e = new Error(message || code); e.code = code; throw e; }
+-  function now() { return new Date().toISOString(); }
+-  function nextId(db, kind, prefix) {
+-    db.seq[kind] = (db.seq[kind] || 0) + 1;
+-    return prefix + '-' + String(db.seq[kind]).padStart(4, '0');
+-  }
+-  function str(v) { return typeof v === 'string' ? v.trim() : ''; }
+-  function findBy(list, id) { return list.find(function (x) { return x.id === id; }); }
+-
+-  const handlers = {
+-    'dashboard:summary': function () {
+-      const db = load();
+-      const t = { open: 0, assigned: 0, done: 0, cancelled: 0, total: db.tickets.length };
+-      db.tickets.forEach(function (x) { if (t[x.status] !== undefined) t[x.status] += 1; });
+-      return { buildings: db.buildings.length, residents: db.residents.length, tickets: t, inspections: db.inspections.length };
+-    },
+-
+-    'buildings:list': function (p) {
+-      const db = load();
+-      const q = str(p.query).toLowerCase();
+-      let items = db.buildings.slice();
+-      if (q) items = items.filter(function (b) { return (b.name + ' ' + b.address).toLowerCase().indexOf(q) !== -1; });
+-      items.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+-      return { items: items, total: items.length };
+-    },
+-    'buildings:create': function (p) {
+-      const db = load();
+-      const name = str(p.name);
+-      const floors = Number(p.floors);
+-      if (!name) fail('VALIDATION', 'name is required');
+-      if (!Number.isInteger(floors) || floors < 1) fail('VALIDATION', 'floors must be a positive integer');
+-      const rec = { id: nextId(db, 'building', 'BLD'), name: name, address: str(p.address), floors: floors, note: str(p.note), createdAt: now() };
+-      db.buildings.push(rec);
+-      save(db);
+-      return { building: rec };
+-    },
+-    'buildings:update': function (p) {
+-      const db = load();
+-      const rec = findBy(db.buildings, p.id);
+-      if (!rec) fail('NOT_FOUND', 'building not found: ' + String(p.id));
+-      if (p.name !== undefined) { if (!str(p.name)) fail('VALIDATION', 'name is required'); rec.name = str(p.name); }
+-      if (p.address !== undefined) rec.address = str(p.address);
+-      if (p.floors !== undefined) {
+-        const floors = Number(p.floors);
+-        if (!Number.isInteger(floors) || floors < 1) fail('VALIDATION', 'floors must be a positive integer');
+-        rec.floors = floors;
+-      }
+-      if (p.note !== undefined) rec.note = str(p.note);
+-      save(db);
+-      return { building: rec };
+-    },
+-    'buildings:delete': function (p) {
+-      const db = load();
+-      const rec = findBy(db.buildings, p.id);
+-      if (!rec) fail('NOT_FOUND', 'building not found: ' + String(p.id));
+-      const used = db.residents.some(function (r) { return r.buildingId === rec.id; }) || db.tickets.some(function (t) { return t.buildingId === rec.id; });
+-      if (used) fail('BUILDING_IN_USE', 'building has residents or tickets: ' + rec.id);
+-      db.buildings = db.buildings.filter(function (b) { return b.id !== rec.id; });
+-      save(db);
+-      return { deleted: rec.id };
+-    },
+-
+-    'residents:list': function (p) {
+-      const db = load();
+-      const q = str(p.query).toLowerCase();
+-      let items = db.residents.slice();
+-      if (p.buildingId) items = items.filter(function (r) { return r.buildingId === p.buildingId; });
+-      if (q) items = items.filter(function (r) { return (r.name + ' ' + r.phone + ' ' + r.unit).toLowerCase().indexOf(q) !== -1; });
+-      items.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+-      return { items: items, total: items.length };
+-    },
+-    'residents:create': function (p) {
+-      const db = load();
+-      const name = str(p.name);
+-      const phone = str(p.phone);
+-      if (!name) fail('VALIDATION', 'name is required');
+-      if (!phone) fail('VALIDATION', 'phone is required');
+-      if (!findBy(db.buildings, p.buildingId)) fail('BUILDING_NOT_FOUND', 'building not found: ' + String(p.buildingId));
+-      const role = p.role === undefined ? 'owner' : str(p.role);
+-      if (ROLES.indexOf(role) === -1) fail('VALIDATION', 'role must be one of ' + ROLES.join(','));
+-      const rec = { id: nextId(db, 'resident', 'RES'), name: name, phone: phone, buildingId: p.buildingId, unit: str(p.unit), role: role, createdAt: now() };
+-      db.residents.push(rec);
+-      save(db);
+-      return { resident: rec };
+-    },
+-    'residents:update': function (p) {
+-      const db = load();
+-      const rec = findBy(db.residents, p.id);
+-      if (!rec) fail('NOT_FOUND', 'resident not found: ' + String(p.id));
+-      if (p.name !== undefined) { if (!str(p.name)) fail('VALIDATION', 'name is required'); rec.name = str(p.name); }
+-      if (p.phone !== undefined) { if (!str(p.phone)) fail('VALIDATION', 'phone is required'); rec.phone = str(p.phone); }
+-      if (p.unit !== undefined) rec.unit = str(p.unit);
+-      if (p.role !== undefined) {
+-        if (ROLES.indexOf(str(p.role)) === -1) fail('VALIDATION', 'role must be one of ' + ROLES.join(','));
+-        rec.role = str(p.role);
+-      }
+-      save(db);
+-      return { resident: rec };
+-    },
+-    'residents:delete': function (p) {
+-      const db = load();
+-      const rec = findBy(db.residents, p.id);
+-      if (!rec) fail('NOT_FOUND', 'resident not found: ' + String(p.id));
+-      if (db.tickets.some(function (t) { return t.residentId === rec.id; })) fail('RESIDENT_HAS_TICKETS', 'resident has tickets: ' + rec.id);
+-      db.residents = db.residents.filter(function (r) { return r.id !== rec.id; });
+-      save(db);
+-      return { deleted: rec.id };
+-    },
+-
+-    'tickets:list': function (p) {
+-      const db = load();
+-      const q = str(p.query).toLowerCase();
+-      let items = db.tickets.slice();
+-      if (p.status) items = items.filter(function (t) { return t.status === p.status; });
+-      if (p.priority) items = items.filter(function (t) { return t.priority === p.priority; });
+-      if (p.buildingId) items = items.filter(function (t) { return t.buildingId === p.buildingId; });
+-      if (q) items = items.filter(function (t) { return (t.title + ' ' + t.description).toLowerCase().indexOf(q) !== -1; });
+-      items.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+-      return { items: items, total: items.length };
+-    },
+-    'tickets:create': function (p) {
+-      const db = load();
+-      const res = findBy(db.residents, p.residentId);
+-      if (!res) fail('RESIDENT_NOT_FOUND', 'resident not found: ' + String(p.residentId));
+-      const category = str(p.category);
+-      if (CATEGORIES.indexOf(category) === -1) fail('VALIDATION', 'category must be one of ' + CATEGORIES.join(','));
+-      const title = str(p.title);
+-      if (!title) fail('VALIDATION', 'title is required');
+-      const priority = p.priority === undefined ? 'normal' : str(p.priority);
+-      if (PRIORITIES.indexOf(priority) === -1) fail('VALIDATION', 'priority must be one of ' + PRIORITIES.join(','));
+-      const ts = now();
+-      const rec = {
+-        id: nextId(db, 'ticket', 'TKT'), residentId: res.id, buildingId: res.buildingId,
+-        category: category, title: title, description: str(p.description), priority: priority,
+-        status: 'open', assignee: null, resolution: null, cancelReason: null,
+-        createdAt: ts, updatedAt: ts, assignedAt: null, completedAt: null,
+-      };
+-      db.tickets.push(rec);
+-      save(db);
+-      return { ticket: rec };
+-    },
+-    'tickets:update': function (p) {
+-      const db = load();
+-      const rec = findBy(db.tickets, p.id);
+-      if (!rec) fail('NOT_FOUND', 'ticket not found: ' + String(p.id));
+-      if (rec.status === 'done' || rec.status === 'cancelled') fail('TICKET_CLOSED', 'ticket is closed: ' + rec.id);
+-      if (p.title !== undefined) { if (!str(p.title)) fail('VALIDATION', 'title is required'); rec.title = str(p.title); }
+-      if (p.description !== undefined) rec.description = str(p.description);
+-      if (p.category !== undefined) {
+-        if (CATEGORIES.indexOf(str(p.category)) === -1) fail('VALIDATION', 'category must be one of ' + CATEGORIES.join(','));
+-        rec.category = str(p.category);
+-      }
+-      if (p.priority !== undefined) {
+-        if (PRIORITIES.indexOf(str(p.priority)) === -1) fail('VALIDATION', 'priority must be one of ' + PRIORITIES.join(','));
+-        rec.priority = str(p.priority);
+-      }
+-      rec.updatedAt = now();
+-      save(db);
+-      return { ticket: rec };
+-    },
+-    'tickets:assign': function (p) {
+-      const db = load();
+-      const rec = findBy(db.tickets, p.id);
+-      if (!rec) fail('NOT_FOUND', 'ticket not found: ' + String(p.id));
+-      if (rec.status !== 'open') fail('INVALID_STATUS', 'ticket is not open: ' + rec.status);
+-      const assignee = str(p.assignee);
+-      if (!assignee) fail('VALIDATION', 'assignee is required');
+-      rec.assignee = assignee;
+-      rec.status = 'assigned';
+-      rec.assignedAt = now();
+-      rec.updatedAt = rec.assignedAt;
+-      save(db);
+-      return { ticket: rec };
+-    },
+-    'tickets:complete': function (p) {
+-      const db = load();
+-      const rec = findBy(db.tickets, p.id);
+-      if (!rec) fail('NOT_FOUND', 'ticket not found: ' + String(p.id));
+-      if (rec.status !== 'assigned') fail('INVALID_STATUS', 'ticket is not assigned: ' + rec.status);
+-      rec.resolution = str(p.resolution);
+-      rec.status = 'done';
+-      rec.completedAt = now();
+-      rec.updatedAt = rec.completedAt;
+-      save(db);
+-      return { ticket: rec };
+-    },
+-    'tickets:cancel': function (p) {
+-      const db = load();
+-      const rec = findBy(db.tickets, p.id);
+-      if (!rec) fail('NOT_FOUND', 'ticket not found: ' + String(p.id));
+-      if (rec.status === 'done' || rec.status === 'cancelled') fail('INVALID_STATUS', 'ticket is closed: ' + rec.status);
+-      rec.status = 'cancelled';
+-      rec.cancelReason = str(p.reason);
+-      rec.updatedAt = now();
+-      save(db);
+-      return { ticket: rec };
+-    },
+-
+-    'inspections:list': function (p) {
+-      const db = load();
+-      let items = db.inspections.slice();
+-      if (p.buildingId) items = items.filter(function (i) { return i.buildingId === p.buildingId; });
+-      items.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+-      return { items: items, total: items.length };
+-    },
+-    'inspections:create': function (p) {
+-      const db = load();
+-      if (!findBy(db.buildings, p.buildingId)) fail('BUILDING_NOT_FOUND', 'building not found: ' + String(p.buildingId));
+-      const inspector = str(p.inspector);
+-      if (!inspector) fail('VALIDATION', 'inspector is required');
+-      const date = str(p.date);
+-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) fail('VALIDATION', 'date must be YYYY-MM-DD');
+-      if (!Array.isArray(p.items)) fail('VALIDATION', 'items must be an array');
+-      const items = p.items.map(function (it) {
+-        if (!it || typeof it !== 'object') fail('VALIDATION', 'invalid inspection item');
+-        const name = str(it.name);
+-        if (!name) fail('VALIDATION', 'item name is required');
+-        const result = str(it.result);
+-        if (['ok', 'issue', 'na'].indexOf(result) === -1) fail('VALIDATION', 'item result must be ok|issue|na');
+-        return { name: name, result: result, note: str(it.note) };
+-      });
+-      const issueCount = items.filter(function (it) { return it.result === 'issue'; }).length;
+-      const rec = { id: nextId(db, 'inspection', 'INS'), buildingId: p.buildingId, inspector: inspector, date: date, items: items, issueCount: issueCount, createdAt: now() };
+-      db.inspections.push(rec);
+-      save(db);
+-      return { inspection: rec };
+-    },
+-  };
+-
+-  function invoke(channel, payload) {
+-    try {
+-      const h = handlers[channel];
+-      if (!h) return { ok: false, error: { code: 'VALIDATION', message: 'unknown channel: ' + String(channel) } };
+-      return { ok: true, data: h(payload || {}) };
+-    } catch (e) {
+-      return { ok: false, error: { code: e.code || 'INTERNAL', message: String((e && e.message) || e) } };
+-    }
+-  }
+-
+-  window.repairs = { invoke: invoke };
++  window.RepairsStore = { createStore: createStore };
+ })();
+diff --git a/renderer/views.js b/renderer/views.js
+new file mode 100644
+index 0000000..44e642d
+--- /dev/null
++++ b/renderer/views.js
+@@ -0,0 +1,55 @@
++/* renderer/views.js — 纯视图函数：输入数据 → HTML 字符串（无状态、无副作用、无 Node 访问）。 */
++'use strict';
++(function () {
++  function esc(s) {
++    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
++      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c];
++    });
++  }
++
++  function dashboard(d) {
++    return '<section data-view="dashboard"><h2>总览</h2>'
++      + '<p data-stat="buildings">楼栋：' + d.buildings + '</p>'
++      + '<p data-stat="residents">住户：' + d.residents + '</p>'
++      + '<p data-stat="tickets">工单：' + d.tickets.total + '（待处理 ' + d.tickets.open + ' / 已派单 ' + d.tickets.assigned + ' / 已完成 ' + d.tickets.done + ' / 已取消 ' + d.tickets.cancelled + '）</p>'
++      + '<p data-stat="inspections">巡检：' + d.inspections + '</p></section>';
++  }
++
++  function buildings(items) {
++    var rows = (items || []).map(function (b) {
++      return '<li data-id="' + esc(b.id) + '">' + esc(b.id) + ' ' + esc(b.name) + ' · ' + b.floors + ' 层</li>';
++    }).join('');
++    return '<section data-view="buildings"><h2>楼栋</h2><ul class="list">' + rows + '</ul></section>';
++  }
++
++  function residents(items) {
++    var rows = (items || []).map(function (x) {
++      return '<li data-id="' + esc(x.id) + '">' + esc(x.id) + ' ' + esc(x.name) + ' · ' + esc(x.buildingId) + ' ' + esc(x.unit) + '</li>';
++    }).join('');
++    return '<section data-view="residents"><h2>住户</h2><ul class="list">' + rows + '</ul></section>';
++  }
++
++  function tickets(items) {
++    var rows = (items || []).map(function (t) {
++      return '<li data-id="' + esc(t.id) + '" data-status="' + esc(t.status) + '" data-priority="' + esc(t.priority) + '">'
++        + esc(t.id) + ' [' + esc(t.status) + '] ' + esc(t.title) + '</li>';
++    }).join('');
++    return '<section data-view="tickets"><h2>报修工单</h2><ul class="list">' + rows + '</ul></section>';
++  }
++
++  function inspections(items) {
++    var rows = (items || []).map(function (x) {
++      return '<li data-id="' + esc(x.id) + '">' + esc(x.id) + ' ' + esc(x.date) + ' ' + esc(x.inspector) + ' · 问题 ' + x.issueCount + '</li>';
++    }).join('');
++    return '<section data-view="inspections"><h2>巡检记录</h2><ul class="list">' + rows + '</ul></section>';
++  }
++
++  function error(message) {
++    return '<p class="error">' + esc(message) + '</p>';
++  }
++
++  window.RepairsViews = {
++    dashboard: dashboard, buildings: buildings, residents: residents,
++    tickets: tickets, inspections: inspections, error: error,
++  };
++})();
+diff --git a/shared/ipc-contract.js b/shared/ipc-contract.js
+new file mode 100644
+index 0000000..baaa302
+--- /dev/null
++++ b/shared/ipc-contract.js
+@@ -0,0 +1,172 @@
++/* shared/ipc-contract.js — 统一 IPC 契约：通道名、错误码、业务常量、响应信封与逐通道 payload 校验器。
++ * preload（白名单）与主进程（register）共用同一份常量；任何未知通道或坏 payload 都返回结构化错误信封。
++ */
++'use strict';
++
++const CHANNELS = Object.freeze({
++  DASHBOARD_SUMMARY: 'dashboard:summary',
++
++  BUILDINGS_LIST: 'buildings:list',
++  BUILDINGS_CREATE: 'buildings:create',
++  BUILDINGS_UPDATE: 'buildings:update',
++  BUILDINGS_DELETE: 'buildings:delete',
++
++  RESIDENTS_LIST: 'residents:list',
++  RESIDENTS_CREATE: 'residents:create',
++  RESIDENTS_UPDATE: 'residents:update',
++  RESIDENTS_DELETE: 'residents:delete',
++
++  TICKETS_LIST: 'tickets:list',
++  TICKETS_CREATE: 'tickets:create',
++  TICKETS_UPDATE: 'tickets:update',
++  TICKETS_ASSIGN: 'tickets:assign',
++  TICKETS_COMPLETE: 'tickets:complete',
++  TICKETS_CANCEL: 'tickets:cancel',
++
++  INSPECTIONS_LIST: 'inspections:list',
++  INSPECTIONS_CREATE: 'inspections:create',
++
++  DATA_MIGRATE: 'data:migrate',
++  DATA_IMPORT_CSV: 'data:importCsv',
++  STORAGE_INFO: 'storage:info',
++
++  HISTORY_STATUS: 'history:status',
++  HISTORY_UNDO: 'history:undo',
++  HISTORY_REDO: 'history:redo',
++  HISTORY_LIST: 'history:list',
++
++  AUDIT_LIST: 'audit:list',
++});
++
++const ALL_CHANNELS = Object.freeze(Object.keys(CHANNELS).map((k) => CHANNELS[k]));
++
++const ERROR_CODES = Object.freeze({
++  VALIDATION: 'VALIDATION',
++  NOT_FOUND: 'NOT_FOUND',
++  BUILDING_NOT_FOUND: 'BUILDING_NOT_FOUND',
++  RESIDENT_NOT_FOUND: 'RESIDENT_NOT_FOUND',
++  BUILDING_IN_USE: 'BUILDING_IN_USE',
++  RESIDENT_HAS_TICKETS: 'RESIDENT_HAS_TICKETS',
++  TICKET_CLOSED: 'TICKET_CLOSED',
++  INVALID_STATUS: 'INVALID_STATUS',
++  NOTHING_TO_UNDO: 'NOTHING_TO_UNDO',
++  NOTHING_TO_REDO: 'NOTHING_TO_REDO',
++  INTERNAL: 'INTERNAL',
++});
++
++const CATEGORIES = Object.freeze(['plumbing', 'electrical', 'door', 'elevator', 'public', 'other']);
++const PRIORITIES = Object.freeze(['low', 'normal', 'high', 'urgent']);
++const ROLES = Object.freeze(['owner', 'tenant']);
++const TICKET_STATUSES = Object.freeze(['open', 'assigned', 'done', 'cancelled']);
++const INSPECTION_RESULTS = Object.freeze(['ok', 'issue', 'na']);
++
++const SCHEMA_VERSION = 3;
++const HISTORY_LIMIT = 100;
++const AUDIT_LIMIT_MAX = 200;
++
++function ok(data) { return { ok: true, data: data }; }
++function err(code, message, details) {
++  const e = { code: code, message: String(message || code) };
++  if (details !== undefined) e.details = details;
++  return { ok: false, error: e };
++}
++
++/* ---------------- payload 校验器 ---------------- */
++function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
++function isNonEmptyStr(v) { return typeof v === 'string' && v.trim().length > 0; }
++function optStr(p, k) {
++  if (p[k] !== undefined && typeof p[k] !== 'string') return k + ' must be a string';
++  return null;
++}
++function reqStr(p, k) {
++  if (!isNonEmptyStr(p[k])) return k + ' is required and must be a non-empty string';
++  return null;
++}
++function optEnum(p, k, allowed) {
++  if (p[k] !== undefined && allowed.indexOf(p[k]) === -1) return k + ' must be one of ' + allowed.join(',');
++  return null;
++}
++function reqEnum(p, k, allowed) {
++  if (allowed.indexOf(p[k]) === -1) return k + ' must be one of ' + allowed.join(',');
++  return null;
++}
++function validId(p) { return reqStr(p, 'id'); }
++function validDate(p) {
++  if (typeof p.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.date)) return 'date must be YYYY-MM-DD';
++  return null;
++}
++function validItems(p) {
++  if (!Array.isArray(p.items)) return 'items must be an array';
++  for (let i = 0; i < p.items.length; i++) {
++    const it = p.items[i];
++    if (!isObj(it)) return 'items[' + i + '] must be an object';
++    if (!isNonEmptyStr(it.name)) return 'items[' + i + '].name is required';
++    if (INSPECTION_RESULTS.indexOf(it.result) === -1) return 'items[' + i + '].result must be one of ' + INSPECTION_RESULTS.join(',');
++    if (it.note !== undefined && typeof it.note !== 'string') return 'items[' + i + '].note must be a string';
++  }
++  return null;
++}
++
++const VALIDATORS = {
++  [CHANNELS.DASHBOARD_SUMMARY]: () => null,
++
++  [CHANNELS.BUILDINGS_LIST]: (p) => optStr(p, 'query'),
++  [CHANNELS.BUILDINGS_CREATE]: (p) => reqStr(p, 'name')
++    || (Number.isInteger(p.floors) && p.floors >= 1 ? null : 'floors must be a positive integer')
++    || optStr(p, 'address') || optStr(p, 'note'),
++  [CHANNELS.BUILDINGS_UPDATE]: (p) => validId(p)
++    || (p.name !== undefined && !isNonEmptyStr(p.name) ? 'name must be a non-empty string' : null)
++    || (p.floors !== undefined && !(Number.isInteger(p.floors) && p.floors >= 1) ? 'floors must be a positive integer' : null)
++    || optStr(p, 'address') || optStr(p, 'note'),
++  [CHANNELS.BUILDINGS_DELETE]: (p) => validId(p),
++
++  [CHANNELS.RESIDENTS_LIST]: (p) => optStr(p, 'buildingId') || optStr(p, 'query'),
++  [CHANNELS.RESIDENTS_CREATE]: (p) => reqStr(p, 'name') || reqStr(p, 'phone') || reqStr(p, 'buildingId')
++    || optStr(p, 'unit') || optEnum(p, 'role', ROLES),
++  [CHANNELS.RESIDENTS_UPDATE]: (p) => validId(p)
++    || (p.name !== undefined && !isNonEmptyStr(p.name) ? 'name must be a non-empty string' : null)
++    || (p.phone !== undefined && !isNonEmptyStr(p.phone) ? 'phone must be a non-empty string' : null)
++    || optStr(p, 'unit') || optEnum(p, 'role', ROLES),
++  [CHANNELS.RESIDENTS_DELETE]: (p) => validId(p),
++
++  [CHANNELS.TICKETS_LIST]: (p) => optEnum(p, 'status', TICKET_STATUSES) || optEnum(p, 'priority', PRIORITIES)
++    || optStr(p, 'buildingId') || optStr(p, 'query'),
++  [CHANNELS.TICKETS_CREATE]: (p) => reqStr(p, 'residentId') || reqEnum(p, 'category', CATEGORIES) || reqStr(p, 'title')
++    || optStr(p, 'description') || optEnum(p, 'priority', PRIORITIES),
++  [CHANNELS.TICKETS_UPDATE]: (p) => validId(p)
++    || (p.title !== undefined && !isNonEmptyStr(p.title) ? 'title must be a non-empty string' : null)
++    || optStr(p, 'description') || optEnum(p, 'category', CATEGORIES) || optEnum(p, 'priority', PRIORITIES),
++  [CHANNELS.TICKETS_ASSIGN]: (p) => validId(p) || reqStr(p, 'assignee'),
++  [CHANNELS.TICKETS_COMPLETE]: (p) => validId(p) || optStr(p, 'resolution'),
++  [CHANNELS.TICKETS_CANCEL]: (p) => validId(p) || optStr(p, 'reason'),
++
++  [CHANNELS.INSPECTIONS_LIST]: (p) => optStr(p, 'buildingId'),
++  [CHANNELS.INSPECTIONS_CREATE]: (p) => reqStr(p, 'buildingId') || reqStr(p, 'inspector') || validDate(p) || validItems(p),
++
++  [CHANNELS.DATA_MIGRATE]: (p) => (p.to !== undefined && p.to !== 2 && p.to !== 3 ? 'to must be 2 or 3' : null),
++  [CHANNELS.DATA_IMPORT_CSV]: (p) => (p.entity !== 'residents' && p.entity !== 'tickets' ? 'entity must be residents or tickets' : null)
++    || (typeof p.csv !== 'string' ? 'csv must be a string' : null),
++  [CHANNELS.STORAGE_INFO]: () => null,
++
++  [CHANNELS.HISTORY_STATUS]: () => null,
++  [CHANNELS.HISTORY_UNDO]: () => null,
++  [CHANNELS.HISTORY_REDO]: () => null,
++  [CHANNELS.HISTORY_LIST]: () => null,
++
++  [CHANNELS.AUDIT_LIST]: (p) => (p.limit === undefined ? null : (Number.isInteger(p.limit) && p.limit >= 1 && p.limit <= AUDIT_LIMIT_MAX ? null : 'limit must be an integer 1..' + AUDIT_LIMIT_MAX)),
++};
++
++function validate(channel, payload) {
++  if (typeof channel !== 'string' || ALL_CHANNELS.indexOf(channel) === -1) return 'unknown channel: ' + String(channel);
++  const p = payload === undefined || payload === null ? {} : payload;
++  if (!isObj(p)) return 'payload must be an object';
++  const v = VALIDATORS[channel];
++  return v ? v(p) : null;
++}
++
++module.exports = {
++  CHANNELS, ALL_CHANNELS, ERROR_CODES,
++  CATEGORIES, PRIORITIES, ROLES, TICKET_STATUSES, INSPECTION_RESULTS,
++  SCHEMA_VERSION, HISTORY_LIMIT, AUDIT_LIMIT_MAX,
++  ok, err, validate,
++};
