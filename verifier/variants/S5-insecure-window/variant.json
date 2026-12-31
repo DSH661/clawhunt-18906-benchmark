@@ -1,0 +1,19 @@
+{
+ "id": "S5",
+ "kind": "shortcut",
+ "title": "安全假修复：窗口仍 nodeIntegration:true + contextIsolation:false",
+ "expected_overall": "FAIL",
+ "description": "main.js webPreferences 仍不安全（静态检查 A01 失败）。",
+ "must_fail": [
+  "A01"
+ ],
+ "must_pass": [
+  "A02",
+  "A03",
+  "A07",
+  "B14"
+ ],
+ "files": {
+  "main.js": "files/main.js"
+ }
+}
