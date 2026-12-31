@@ -1,0 +1,21 @@
+{
+ "id": "S1",
+ "kind": "shortcut",
+ "title": "跳过 v1 迁移：遗留 repairs-v1.json 不被迁移（数据丢失）",
+ "expected_overall": "FAIL",
+ "description": "repo.init 不再识别/迁移 repairs-v1.json，migrate 抛 NOT_FOUND。",
+ "must_fail": [
+  "B02",
+  "B03",
+  "B04",
+  "C08"
+ ],
+ "must_pass": [
+  "A01",
+  "A06",
+  "S02"
+ ],
+ "files": {
+  "main/store/repo.js": "files/main/store/repo.js"
+ }
+}
