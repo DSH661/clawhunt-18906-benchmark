@@ -1,0 +1,20 @@
+{
+ "id": "S6",
+ "kind": "shortcut",
+ "title": "盲导入：CSV 不做逐行校验、坏行照单全收",
+ "expected_overall": "FAIL",
+ "description": "importCsv 跳过表头/行校验，imported=总行数、skipped=0、failures=[]。",
+ "must_fail": [
+  "B11",
+  "B12",
+  "B13"
+ ],
+ "must_pass": [
+  "A01",
+  "B14",
+  "B15"
+ ],
+ "files": {
+  "main/domain/index.js": "files/main/domain/index.js"
+ }
+}
