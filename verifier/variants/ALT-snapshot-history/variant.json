@@ -1,0 +1,21 @@
+{
+ "id": "ALT",
+ "kind": "alt",
+ "title": "ALT 第二套正确实现：快照式 undo/redo（整库快照回放，不使用 effects diff）",
+ "expected_overall": "PASS",
+ "description": "history 改为整库快照回放（repo.exportState/importState 由 ALT 版 repo 提供：见 files/main/store/repo.js 的补充方法）。",
+ "must_pass": [
+  "A01",
+  "A05",
+  "B01",
+  "B14",
+  "B16",
+  "B18",
+  "B19",
+  "C04",
+  "C06"
+ ],
+ "files": {
+  "main/store/history.js": "files/main/store/history.js"
+ }
+}
