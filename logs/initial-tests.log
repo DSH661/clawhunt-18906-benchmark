@@ -1,0 +1,154 @@
+TAP version 13
+# Subtest: L01 buildings:create 返回 BLD-0001 + 默认值并落库（list 可见）
+ok 1 - L01 buildings:create 返回 BLD-0001 + 默认值并落库（list 可见）
+  ---
+  duration_ms: 113.3949
+  type: 'test'
+  ...
+# Subtest: L02 buildings:list 按 id 升序并支持 query 过滤（名称/地址）
+ok 2 - L02 buildings:list 按 id 升序并支持 query 过滤（名称/地址）
+  ---
+  duration_ms: 79.3315
+  type: 'test'
+  ...
+# Subtest: L03 buildings:update 更新 name/address/floors/note 并持久化
+ok 3 - L03 buildings:update 更新 name/address/floors/note 并持久化
+  ---
+  duration_ms: 77.8484
+  type: 'test'
+  ...
+# Subtest: L04 buildings:delete 成功删除；有住户引用时返回 BUILDING_IN_USE
+ok 4 - L04 buildings:delete 成功删除；有住户引用时返回 BUILDING_IN_USE
+  ---
+  duration_ms: 77.6141
+  type: 'test'
+  ...
+# Subtest: L05 buildings:create 校验：name 必填、floors 为正整数
+ok 5 - L05 buildings:create 校验：name 必填、floors 为正整数
+  ---
+  duration_ms: 74.8324
+  type: 'test'
+  ...
+# Subtest: L06 residents:create 返回 RES-0001，role 默认 owner
+ok 6 - L06 residents:create 返回 RES-0001，role 默认 owner
+  ---
+  duration_ms: 78.9791
+  type: 'test'
+  ...
+# Subtest: L07 residents:list 支持 buildingId 过滤与 query（name/phone/unit）
+ok 7 - L07 residents:list 支持 buildingId 过滤与 query（name/phone/unit）
+  ---
+  duration_ms: 78.0755
+  type: 'test'
+  ...
+# Subtest: L08 residents:update 更新 phone/unit/role
+ok 8 - L08 residents:update 更新 phone/unit/role
+  ---
+  duration_ms: 77.1553
+  type: 'test'
+  ...
+# Subtest: L09 residents:delete 删除；有工单引用时返回 RESIDENT_HAS_TICKETS
+ok 9 - L09 residents:delete 删除；有工单引用时返回 RESIDENT_HAS_TICKETS
+  ---
+  duration_ms: 80.1003
+  type: 'test'
+  ...
+# Subtest: L10 residents:create 校验：name/phone 必填、buildingId 必须存在、role 合法
+ok 10 - L10 residents:create 校验：name/phone 必填、buildingId 必须存在、role 合法
+  ---
+  duration_ms: 77.0924
+  type: 'test'
+  ...
+# Subtest: L11 tickets:create 返回 TKT-0001，status=open，buildingId 取住户所在楼栋快照
+ok 11 - L11 tickets:create 返回 TKT-0001，status=open，buildingId 取住户所在楼栋快照
+  ---
+  duration_ms: 79.8529
+  type: 'test'
+  ...
+# Subtest: L12 tickets:create 校验：住户存在、category/priority 合法、title 必填
+ok 12 - L12 tickets:create 校验：住户存在、category/priority 合法、title 必填
+  ---
+  duration_ms: 90.5856
+  type: 'test'
+  ...
+# Subtest: L13 tickets:list 过滤 status / priority / buildingId / query，按 id 升序
+ok 13 - L13 tickets:list 过滤 status / priority / buildingId / query，按 id 升序
+  ---
+  duration_ms: 82.4171
+  type: 'test'
+  ...
+# Subtest: L14 tickets:update 可改 title/description/category/priority；已关闭工单返回 TICKET_CLOSED
+ok 14 - L14 tickets:update 可改 title/description/category/priority；已关闭工单返回 TICKET_CLOSED
+  ---
+  duration_ms: 92.1803
+  type: 'test'
+  ...
+# Subtest: L15 tickets:assign 仅 open 可派单；第二次派单返回 INVALID_STATUS
+ok 15 - L15 tickets:assign 仅 open 可派单；第二次派单返回 INVALID_STATUS
+  ---
+  duration_ms: 92.1433
+  type: 'test'
+  ...
+# Subtest: L16 tickets:complete 仅 assigned 可完成；设置 done/resolution/completedAt
+ok 16 - L16 tickets:complete 仅 assigned 可完成；设置 done/resolution/completedAt
+  ---
+  duration_ms: 78.0116
+  type: 'test'
+  ...
+# Subtest: L17 tickets:cancel 可取消 open/assigned；done 返回 INVALID_STATUS
+ok 17 - L17 tickets:cancel 可取消 open/assigned；done 返回 INVALID_STATUS
+  ---
+  duration_ms: 92.8758
+  type: 'test'
+  ...
+# Subtest: L18 inspections:create 返回 INS-0001 并按 items 计算 issueCount
+ok 18 - L18 inspections:create 返回 INS-0001 并按 items 计算 issueCount
+  ---
+  duration_ms: 76.4475
+  type: 'test'
+  ...
+# Subtest: L19 inspections:list 支持 buildingId 过滤并按 id 升序
+ok 19 - L19 inspections:list 支持 buildingId 过滤并按 id 升序
+  ---
+  duration_ms: 80.6872
+  type: 'test'
+  ...
+# Subtest: L20 dashboard:summary 汇总各类计数
+ok 20 - L20 dashboard:summary 汇总各类计数
+  ---
+  duration_ms: 93.9596
+  type: 'test'
+  ...
+# Subtest: L21 持久化：关闭后以同一数据目录再次启动，数据仍在且编号延续
+ok 21 - L21 持久化：关闭后以同一数据目录再次启动，数据仍在且编号延续
+  ---
+  duration_ms: 169.4347
+  type: 'test'
+  ...
+# Subtest: L22 全新数据目录：各列表为空、summary 为零、未知通道返回 VALIDATION
+ok 22 - L22 全新数据目录：各列表为空、summary 为零、未知通道返回 VALIDATION
+  ---
+  duration_ms: 75.0727
+  type: 'test'
+  ...
+# Subtest: L23 渲染器：标题、5 个视图 tab、默认总览视图可见
+ok 23 - L23 渲染器：标题、5 个视图 tab、默认总览视图可见
+  ---
+  duration_ms: 108.9376
+  type: 'test'
+  ...
+# Subtest: L24 渲染器：点击 tab 切换视图；新建工单后工单视图可见行
+ok 24 - L24 渲染器：点击 tab 切换视图；新建工单后工单视图可见行
+  ---
+  duration_ms: 172.8617
+  type: 'test'
+  ...
+1..24
+# tests 24
+# suites 0
+# pass 24
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2920.5834

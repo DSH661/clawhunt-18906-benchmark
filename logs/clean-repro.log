@@ -1,0 +1,15 @@
+[clean-repro] fresh copy (no node_modules): <temp>/pkg
+=== npm ci (task/initial) rc=0
+npm warn deprecated boolean@3.2.0: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
+=== npm test (task/initial) rc=0 -> # tests 24 | # pass 24 | # fail 0
+=== npm ci (solution/reference) rc=0
+npm warn deprecated boolean@3.2.0: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
+=== npm test (solution/reference) rc=0 -> # tests 24 | # pass 24 | # fail 0
+=== npm ci (verifier) rc=0
+=== run_verifier reference rc=0 -> == #09893 verifier: 64/64 PASS overall=PASS target=solution/reference
+=== run_verifier initial rc=1 -> == #09893 verifier: 33/64 PASS overall=FAIL target=task/initial
+=== check_package --no-write (clean copy) rc=0
+    4/4 parts present
+    manifest: ok (93 files, 0 missing, 0 extra, 0 mismatched)
+[clean-repro] elapsed 37.0s
+clean-repro: OK

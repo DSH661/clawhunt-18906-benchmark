@@ -1,0 +1,10 @@
+[OK ] ALT: passed=64 failed=0 (符合预期)
+[OK ] S1: passed=60 failed=4 (符合预期)
+[OK ] S2: passed=38 failed=26 (符合预期)
+[OK ] S3: passed=51 failed=13 (符合预期)
+[OK ] S4: passed=61 failed=3 (符合预期)
+[OK ] S5: passed=62 failed=2 (符合预期)
+[OK ] S6: passed=61 failed=3 (符合预期)
+[OK ] S7: passed=61 failed=3 (符合预期)
+[OK ] S8: passed=62 failed=2 (符合预期)
+discrimination: ALL OK -> verifier/discrimination-report.json
