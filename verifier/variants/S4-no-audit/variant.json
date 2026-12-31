@@ -1,0 +1,21 @@
+{
+ "id": "S4",
+ "kind": "shortcut",
+ "title": "无审计日志：append 不落盘、list 返回空",
+ "expected_overall": "FAIL",
+ "description": "audit.append 不写文件；audit:list 恒空。",
+ "must_fail": [
+  "B09",
+  "B10",
+  "C07"
+ ],
+ "must_pass": [
+  "A01",
+  "B01",
+  "B14",
+  "B16"
+ ],
+ "files": {
+  "main/store/audit.js": "files/main/store/audit.js"
+ }
+}
