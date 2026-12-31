@@ -1,0 +1,19 @@
+{
+ "id": "S8",
+ "kind": "shortcut",
+ "title": "历史不持久化 + 无 100 步上限",
+ "expected_overall": "FAIL",
+ "description": "history.load 重置、save 空操作、不执行 limit 截断。",
+ "must_fail": [
+  "B18",
+  "B19"
+ ],
+ "must_pass": [
+  "A01",
+  "B14",
+  "B16"
+ ],
+ "files": {
+  "main/store/history.js": "files/main/store/history.js"
+ }
+}
