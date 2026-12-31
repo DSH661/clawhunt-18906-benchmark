@@ -1,0 +1,21 @@
+{
+ "id": "S7",
+ "kind": "shortcut",
+ "title": "无备份/无损坏回退：直接覆盖写、无 .bak/.bak2 回退",
+ "expected_overall": "FAIL",
+ "description": "writeJsonFile 直接覆盖；readJsonFile 只读主文件。",
+ "must_fail": [
+  "B06",
+  "B07",
+  "B08"
+ ],
+ "must_pass": [
+  "A01",
+  "B01",
+  "B02",
+  "B14"
+ ],
+ "files": {
+  "main/store/repo.js": "files/main/store/repo.js"
+ }
+}
